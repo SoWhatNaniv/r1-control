@@ -1,0 +1,15 @@
+# Rebuilt by setup.sh / tools/install_robot_sdk.sh
+.venv/
+third_party/cyclonedds/
+third_party/cyclonedds-src/
+third_party/unitree_sdk2_python/
+
+# Generated
+__pycache__/
+*.pyc
+*.egg-info/
+.pytest_cache/
+.playwright-mcp/
+
+# Personal Claude Code permissions
+.claude/settings.local.json

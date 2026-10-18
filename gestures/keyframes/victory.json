@@ -1,0 +1,13 @@
+{
+  "label": "Victory",
+  "category": "Recorded",
+  "return_home": true,
+  "keyframes": [
+    {"duration": 1.2, "hold": 1.0, "pose": {
+      "R_SHOULDER_PITCH": -2.6, "R_SHOULDER_ROLL": -0.5, "R_ELBOW": 1.5,
+      "L_SHOULDER_PITCH": -2.6, "L_SHOULDER_ROLL": 0.5, "L_ELBOW": 1.5}},
+    {"duration": 0.4, "hold": 0.0, "pose": {"WAIST_YAW": 0.3}},
+    {"duration": 0.4, "hold": 0.0, "pose": {"WAIST_YAW": -0.3}},
+    {"duration": 0.4, "hold": 0.0, "pose": {"WAIST_YAW": 0.0}}
+  ]
+}

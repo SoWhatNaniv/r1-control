@@ -1,0 +1,20 @@
+diff --git a/src/core/ddsi/src/ddsi_config.c b/src/core/ddsi/src/ddsi_config.c
+index 8db46fa..675ff40 100644
+--- a/src/core/ddsi/src/ddsi_config.c
++++ b/src/core/ddsi/src/ddsi_config.c
+@@ -850,13 +850,13 @@ static void do_print_uint32_bitset (struct cfgst *cfgst, uint32_t mask, size_t n
+     }
+     if (pc_best != 0)
+     {
+-      resp += snprintf (resp, 256, "%s%s", prefix, names[i_best]);
++      resp += snprintf (resp, sizeof (res) - (size_t) (resp - res), "%s%s", prefix, names[i_best]);
+       mask &= ~codes[i_best];
+       prefix = ",";
+     }
+     else
+     {
+-      resp += snprintf (resp, 256, "%s0x%x", prefix, (unsigned) mask);
++      resp += snprintf (resp, sizeof (res) - (size_t) (resp - res), "%s0x%x", prefix, (unsigned) mask);
+       mask = 0;
+     }
+   }

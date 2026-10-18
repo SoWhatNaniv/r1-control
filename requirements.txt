@@ -1,0 +1,14 @@
+numpy>=1.26
+mujoco>=3.2
+click>=8.1
+rich>=13.7
+fastapi>=0.110
+uvicorn>=0.29
+
+# dev / tests
+pytest>=8.0
+matplotlib>=3.8
+httpx2
+
+# Real robot (installed by `make install-robot`):
+#   cyclonedds==0.10.2 + unitree_sdk2_python from third_party/unitree_sdk2_python

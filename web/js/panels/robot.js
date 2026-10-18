@@ -1,0 +1,104 @@
+// Backend selection (simulator / real robot), simulator options, home, log.
+import { h } from "../ui.js";
+
+export default {
+  id: "robot", title: "Robot", slot: "side",
+
+  mount(el, { api }) {
+    const kinds = Object.entries(api.info.backends);
+    let chosen = api.info.status.backend;
+
+    const iface = h("input", { value: api.info.status.interface || "eth0", style: { width: "110px" } });
+    const confirm = h("input", { type: "checkbox" });
+    const realWarn = h("div.warnbox", {},
+      h("b", {}, "Joint control switches OFF the robot's own balance controller. "),
+      "It will not stay standing by itself. Hang it on its gantry or support it first, and keep the area clear.",
+      h("label.check", { style: { marginTop: "8px" } }, confirm, "The robot is supported and the area is clear"));
+    const walkNote = h("div.note", {}, "Unitree's controller keeps it balanced. You send walking commands from the Walk tab; joint sliders and gestures are disabled.");
+
+    const radios = kinds.map(([k, label]) => h("label.check", {},
+      h("input", { type: "radio", name: "backend", value: k, checked: k === chosen, onchange: () => { chosen = k; refresh(); } }), label));
+
+    const connectBtn = h("button.btn.primary", { onclick: () => {
+      api.send({ type: "backend", kind: chosen, interface: iface.value.trim(), confirmed: confirm.checked });
+      confirm.checked = false;
+    } }, "Switch");
+
+    const ifaceRow = h("div.row", {}, h("span.note", {}, "Network interface"), iface,
+      h("span.note", {}, "the port wired to the robot, e.g. eth0 or enp3s0"));
+
+    const pinned = h("input", { type: "checkbox", checked: api.info.status.fixed_base,
+      onchange: (e) => api.send({ type: "fixed_base", value: e.target.checked }) });
+    const simCard = h("div.card", {}, h("h3", {}, "Simulator options"),
+      h("label.check", {}, pinned, "Pin the pelvis (robot can't fall)"),
+      h("div.note", {}, "Unpinned, it stands on the floor under gravity and falls within ~2 s: a biped needs a balance controller."),
+      h("div.row", {}, h("button.btn", { onclick: () => api.send({ type: "reset_sim" }) }, "Reset simulation")));
+
+    // ---- Safety mode ----
+    const safeOn = h("input", { type: "checkbox" });
+    const speed = h("input", { type: "range", min: 5, max: 180, step: 5 });
+    const stiff = h("input", { type: "range", min: 10, max: 100, step: 5 });
+    const speedVal = h("span", { style: { width: "56px", textAlign: "right" } });
+    const stiffVal = h("span", { style: { width: "56px", textAlign: "right" } });
+    const confirmOff = h("button.btn.danger", { hidden: true, onclick: () => {
+      api.send({ type: "safety", enabled: false }); confirmOff.hidden = true; } }, "Yes, turn safety off on the real robot");
+    safeOn.onchange = () => {
+      if (!safeOn.checked && api.status?.backend === "real") { safeOn.checked = true; confirmOff.hidden = false; return; }
+      api.send({ type: "safety", enabled: safeOn.checked });
+    };
+    speed.oninput = () => (speedVal.textContent = `${speed.value}°/s`);
+    stiff.oninput = () => (stiffVal.textContent = `${stiff.value}%`);
+    speed.onchange = () => api.send({ type: "safety", max_speed_deg: Number(speed.value) });
+    stiff.onchange = () => api.send({ type: "safety", gain_scale: Number(stiff.value) / 100 });
+    const safetyCard = h("div.card", {}, h("h3", {}, "Safety mode"),
+      h("label.check", {}, safeOn, h("b", {}, "Slow & soft"), h("span.note", {}, " (always on when a real robot connects)")),
+      h("div.row", {}, h("span.note", { style: { width: "70px" } }, "Max speed"), h("div.grow", {}, speed), speedVal),
+      h("div.row", {}, h("span.note", { style: { width: "70px" } }, "Stiffness"), h("div.grow", {}, stiff), stiffVal),
+      h("div.note", { style: { marginTop: "6px" } }, "Every joint moves at most this fast, whatever the gesture asks, and the motors ",
+        "push softer so the robot gives way if it hits something. Gestures play in slow motion; slightly ",
+        "softer joints also sag a little under gravity. Try it in the simulator first."),
+      h("div.row", {}, confirmOff));
+
+    const logEl = h("div.log");
+    api.on("log", (e) => {
+      const t = new Date(e.t * 1000).toLocaleTimeString();
+      logEl.append(h("div." + e.level, {}, h("time", {}, t), e.msg));
+      while (logEl.childElementCount > 150) logEl.firstChild.remove();
+      logEl.scrollTop = logEl.scrollHeight;
+    });
+
+    const refresh = () => {
+      const s = api.status || api.info.status;
+      realWarn.hidden = chosen !== "real";
+      walkNote.hidden = chosen !== "real_walk";
+      ifaceRow.hidden = chosen === "sim";
+      connectBtn.disabled = chosen === "real" && !confirm.checked;
+      connectBtn.textContent = chosen === s.backend ? "Restart" : "Switch";
+      simCard.hidden = s.backend !== "sim";
+      pinned.checked = s.fixed_base;
+      const sf = s.safety || {};
+      safetyCard.hidden = !s.joint_control;
+      safeOn.checked = !!sf.enabled;
+      if (sf.enabled) confirmOff.hidden = true;
+      if (document.activeElement !== speed) { speed.value = sf.max_speed_deg ?? 30; speed.oninput(); }
+      if (document.activeElement !== stiff) { stiff.value = Math.round((sf.gain_scale ?? 0.5) * 100); stiff.oninput(); }
+      if (s.fake_robot && chosen !== "sim" && iface.value === "eth0") iface.value = "lo";
+    };
+    confirm.onchange = refresh;
+    api.on("status", refresh);
+
+    el.append(
+      h("div.card", {}, h("h3", {}, "Connect to"), ...radios, ifaceRow, realWarn, walkNote, h("div.row", {}, connectBtn)),
+      safetyCard,
+      simCard,
+      h("div.card", {}, h("h3", {}, "Shortcuts"),
+        h("div.row", {},
+          h("button.btn", { onclick: () => api.send({ type: "run_gesture", id: "py:home" }) }, "Home pose"),
+          h("button.btn", { onclick: async () => { await api.post("/api/logout"); location.reload(); } }, "Log out")),
+        h("div.note", { style: { marginTop: "10px" } }, "The red STOP button (or ", h("kbd", {}, "Esc"),
+          ") cancels the motion and freezes every joint where it is.")),
+      h("div.card", {}, h("h3", {}, "Log"), logEl),
+    );
+    refresh();
+  },
+};

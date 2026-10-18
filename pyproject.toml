@@ -1,0 +1,39 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "r1-control"
+version = "0.3.0"
+description = "Unitree R1 control ecosystem: MuJoCo simulator + real-robot SDK wrapper"
+requires-python = ">=3.10"
+dependencies = [
+    "numpy>=1.26",
+    "mujoco>=3.2",
+    "click>=8.1",
+    "rich>=13.7",
+    "fastapi>=0.110",
+    "uvicorn>=0.29",
+    "fast-simplification>=0.1",   # lighter 3D meshes for the browser
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0", "matplotlib>=3.8", "httpx2"]
+
+[project.scripts]
+r1 = "app.cli:main"
+r1-dashboard = "app.dashboard:main"
+r1-web = "server.main:main"
+
+[tool.setuptools.packages.find]
+where = [".", "src"]
+include = ["r1*", "app*", "simulator*", "server*"]
+
+[tool.setuptools.package-data]
+simulator = ["assets/r1/*.xml", "assets/r1/LICENSE*", "assets/r1/meshes/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 110
