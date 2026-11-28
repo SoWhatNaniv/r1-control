@@ -22,7 +22,7 @@ It prints two addresses and a PIN. Open `http://localhost:8000` on this PC, or t
 | Teleop | hold keys (or use a gamepad) to move arms, waist and head |
 | Walk | get-ready steps, joystick or arrow keys, and **arm control** (gestures on the arms while it walks) |
 | Moves | the robot's own arm moves: Unitree's presets and moves recorded on the robot |
-| Voice | make the robot speak, play WAV sounds (files in `sounds/`), volume, LED colour |
+| Voice | make the robot speak (English or Hebrew), play WAV sounds (files in `sounds/`), volume, LED colour |
 | Charts | under the 3D view: angles, velocities, torques, IMU over time |
 
 **STOP** (the red button in the 3D view, or `Esc`) cancels the motion and freezes every joint where it is.
@@ -48,6 +48,23 @@ def bow(robot, motion, angle_deg=20):
 
 Create `web/js/panels/<name>.js` exporting `{ id, title, slot, mount(el, ctx) }` and add it to
 `PANELS` in `web/js/app.js`. New server commands go in the `handlers` table in `server/main.py`.
+
+### Hebrew
+
+**Screens:** the language button at the top right switches the whole app to Hebrew (right to
+left). A phone or PC set to Hebrew opens in Hebrew. To translate something new, add its English
+text to `web/js/i18n_he.js`.
+
+**Speech:** the robot's own voice only speaks Chinese and English, so Hebrew is spoken by a voice on
+this PC and played through the robot's speaker (in the simulator, through the browser). Pick the
+voice in the Voice tab:
+
+| Voice | Sound | Licence |
+|---|---|---|
+| Robotic (eSpeak) | clearly synthetic | free for any use, including paid events (installed by `setup.sh`) |
+| Natural (Piper) | natural Hebrew | **non-commercial use only** (its training recordings' licence). Install with `make hebrew-voice` |
+
+The app always starts with the robotic voice, so a paid event can't use the natural one by accident.
 
 ### Walking, arm control and the robot's own features
 
@@ -120,9 +137,12 @@ server/               web server: session (owns the robot), scene (3D meshes/pos
 web/                  browser app: js/panels/*.js one file per tab, three.js vendored
 src/r1/arm_actions.py the robot's own arm moves (real robot)
 src/r1/audio.py       speech, sounds, volume, LED (real robot)
+src/r1/speech.py      Hebrew speech made on the PC (eSpeak / Piper)
 simulator/            MuJoCo backend + official R1 model (assets/r1, BSD-3 from unitree_mujoco, head added)
 simulator/pretend.py  stand-ins for the robot's walking and arm-move services
 sounds/               WAV files for the Voice tab
+voices/               downloaded voice models (git-ignored; make hebrew-voice)
+web/js/i18n*.js       Hebrew interface: translator + dictionary
 app/                  CLI, terminal dashboard
 examples/             01 hello · 02 joint control · 03 gravity · 04 teleop · 05 real-robot walking
 ```

@@ -12,9 +12,13 @@ export function h(spec, attrs = {}, ...children) {
     else if (k in el && k !== "list") el[k] = v;
     else el.setAttribute(k, v === true ? "" : v);
   }
+  // Neighbouring strings become one text node, so a sentence split over lines is translated whole (i18n.js)
+  let text = null;
   for (const c of children.flat(Infinity)) {
     if (c === null || c === undefined || c === false) continue;
-    el.append(c instanceof Node ? c : document.createTextNode(String(c)));
+    if (c instanceof Node) { text = null; el.append(c); }
+    else if (text) text.nodeValue += String(c);
+    else el.append((text = document.createTextNode(String(c))));
   }
   return el;
 }

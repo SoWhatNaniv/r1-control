@@ -392,3 +392,21 @@ def test_half_started_backend_is_closed(monkeypatch):
 def test_huge_sound_upload_refused_before_reading(authed):
     r = authed.put("/api/sounds/big.wav", content=b"x", headers={"content-length": str(50 * 1024 * 1024)})
     assert r.status_code == 413
+
+
+def test_hebrew_is_spoken_by_a_voice_on_the_pc(authed, monkeypatch):
+    from r1 import speech
+    with authed.websocket_connect("/ws") as ws:
+        ws.receive_text()
+        ws.send_text(json.dumps({"type": "say", "text": "שלום לכולם"}))
+        t = wait_for(ws, lambda t: any(l.get("clip") for l in t["logs"]))
+        clip = next(l["clip"] for l in t["logs"] if l.get("clip"))
+        wav = authed.get(f"/api/speech/{clip}")
+        assert wav.status_code == 200 and wav.content[:4] == b"RIFF"
+        assert authed.get("/api/speech/999.wav").status_code == 404
+
+        monkeypatch.setattr(speech, "available", lambda: {"espeak": True, "piper": False})
+        ws.send_text(json.dumps({"type": "hebrew_voice", "voice": "piper"}))
+        assert "make hebrew-voice" in next_error(ws)
+    voices = {v["id"]: v for v in authed.get("/api/info").json()["hebrew_voices"]}
+    assert set(voices) == {"espeak", "piper"} and "non-commercial" in voices["piper"]["label"]

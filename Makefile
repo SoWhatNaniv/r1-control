@@ -1,4 +1,4 @@
-.PHONY: setup install install-robot fake-robot test web demo view dashboard teleop clean
+.PHONY: setup install install-robot hebrew-voice fake-robot test web demo view dashboard teleop clean
 
 VENV = .venv/bin
 
@@ -11,6 +11,10 @@ install:
 # Unitree SDK + CycloneDDS 0.10.2 (built and patched locally, see the script)
 install-robot:
 	bash tools/install_robot_sdk.sh
+
+# Natural Hebrew voice (Piper he_IL-saspeech-medium, ~60 MB). NON-COMMERCIAL use only.
+hebrew-voice:
+	bash tools/get_hebrew_voice.sh
 
 fake-robot:
 	$(VENV)/python tools/fake_robot.py --viewer

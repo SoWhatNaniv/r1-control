@@ -3,6 +3,7 @@
 import { h } from "../ui.js";
 
 const PHRASES = ["Hello! I'm R1.", "Welcome!", "Thank you for coming!", "Nice to meet you!"];
+const PHRASES_HE = ["שלום! אני הרובוט אר אחת.", "ברוכים הבאים!", "תודה שבאתם!", "נעים מאוד להכיר!"];
 const COLOURS = [["White", [255, 255, 255]], ["Blue", [40, 90, 255]], ["Green", [30, 200, 90]],
   ["Purple", [150, 60, 230]], ["Orange", [255, 120, 0]], ["Off", [0, 0, 0]]];
 const hex = (rgb) => "#" + rgb.map((v) => v.toString(16).padStart(2, "0")).join("");
@@ -15,25 +16,34 @@ export default {
     let player = null;
     api.on("log", (e) => {
       if (e.replay || !api.status?.simulated) return;   // old lines on (re)connect must not replay
-      if (e.say && window.speechSynthesis) {
+      const play = (url) => {
+        player?.pause();
+        player = new Audio(url);
+        player.play().catch(() => toast("Click anywhere on the page once, then play again: the browser blocks sound until you do", "error"));
+      };
+      if (e.clip) play(`/api/speech/${encodeURIComponent(e.clip)}`);   // Hebrew: made on the server, as on the robot
+      else if (e.say && window.speechSynthesis) {
         speechSynthesis.cancel();
         speechSynthesis.speak(new SpeechSynthesisUtterance(e.say));
       }
-      if (e.sound) {
-        player?.pause();
-        player = new Audio(`/api/sounds/${encodeURIComponent(e.sound)}`);
-        player.play().catch(() => toast("Click anywhere on the page once, then play again: the browser blocks sound until you do", "error"));
-      }
+      if (e.sound) play(`/api/sounds/${encodeURIComponent(e.sound)}`);
       if (e.sound_stop) { player?.pause(); window.speechSynthesis?.cancel(); }
     });
     api.on("stop", () => { player?.pause(); window.speechSynthesis?.cancel(); });
 
     // ---- Speech ----
-    const text = h("input", { placeholder: "Type what the robot should say", maxLength: 300, style: { flex: "1 1 200px" } });
+    const text = h("input", { placeholder: "Type what the robot should say", maxLength: 300, dir: "auto", style: { flex: "1 1 200px" } });
     const say = (t) => t.trim() && api.send({ type: "say", text: t });
     const sayBtn = h("button.btn.primary", { onclick: () => say(text.value) }, "Say it");
     text.addEventListener("keydown", (e) => { if (e.key === "Enter") say(text.value); });
     const phrases = PHRASES.map((p) => h("button.btn", { onclick: () => say(p) }, p));
+    const phrasesHe = PHRASES_HE.map((p) => h("button.btn", { onclick: () => say(p), dir: "rtl", lang: "he" }, p));
+
+    // Hebrew is spoken by a voice on this PC (the robot's own voice has no Hebrew)
+    const voices = api.info.hebrew_voices || [];
+    const heVoice = h("select", { onchange: () => api.send({ type: "hebrew_voice", voice: heVoice.value }) },
+      voices.map((v) => h("option", { value: v.id, disabled: !v.installed }, v.label + (v.installed ? "" : " (not installed)"))));
+    const heNote = h("div.note");
 
     // ---- Sounds ----
     const soundList = h("div");
@@ -62,7 +72,7 @@ export default {
 
     // ---- Volume ----
     const volume = h("input", { type: "range", min: 0, max: 100, step: 5, value: 70 });
-    const volVal = h("span", { style: { width: "44px", textAlign: "right" } }, "70%");
+    const volVal = h("span.num", { style: { width: "44px", textAlign: "end" } }, "70%");
     volume.oninput = () => (volVal.textContent = `${volume.value}%`);
     volume.onchange = () => api.send({ type: "volume", percent: Number(volume.value) });
 
@@ -78,6 +88,10 @@ export default {
       "Simulator: this browser speaks and plays the sounds instead of the robot. Volume and lights are only remembered.");
     api.on("status", (s) => {
       simNote.hidden = !s.simulated;
+      if (s.hebrew_voice && document.activeElement !== heVoice) heVoice.value = s.hebrew_voice;
+      heNote.textContent = s.hebrew_voice === "piper"
+        ? "The natural voice may only be used for non-commercial events (its recordings' licence). Switch to the robotic voice for paid or commercial events."
+        : "The robotic voice is free for any use, including paid events.";
       if (s.volume != null && document.activeElement !== volume) { volume.value = s.volume; volume.oninput(); }
       ledNow.textContent = s.led ? `Lights: ${hex(s.led)}` : "Lights: not set";
       ledNow.style.borderColor = s.led ? hex(s.led) : "";
@@ -85,7 +99,10 @@ export default {
 
     el.append(simNote,
       h("div.card", {}, h("h3", {}, "Speak"), h("div.row", {}, text, sayBtn), h("div.row", { style: { marginTop: "8px" } }, phrases),
-        h("div.note", { style: { marginTop: "8px" } }, "The robot's voice speaks Chinese and English.")),
+        h("div.row", { style: { marginTop: "8px" } }, phrasesHe),
+        h("div.note", { style: { marginTop: "8px" } }, "English uses the robot's own voice. Hebrew is spoken by a voice on this PC and played through the robot's speaker.")),
+      h("div.card", {}, h("h3", {}, "Hebrew voice"), h("div.row", {}, heVoice), heNote,
+        voices.some((v) => !v.installed) ? h("div.note", {}, "To install the natural voice, run ", h("code", {}, "make hebrew-voice"), " and restart r1-web.") : null),
       h("div.card", {}, h("h3", {}, "Sounds"), soundList,
         h("div.row", { style: { marginTop: "8px" } }, h("button.btn", { onclick: () => api.send({ type: "stop_sound" }) }, "Stop sound"),
           h("label.btn", {}, "Add WAV files…", h("span", { hidden: true }, upload))),

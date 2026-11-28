@@ -5,6 +5,7 @@
 // and add it to PANELS below. To remove one, delete its line.
 import { api } from "./api.js";
 import { h, toast } from "./ui.js";
+import { isHebrew, setLang, startTranslating } from "./i18n.js";
 
 import robot from "./panels/robot.js";
 import gestures from "./panels/gestures.js";
@@ -24,6 +25,12 @@ const $ = (id) => document.getElementById(id);
 window.r1 = { api };
 
 async function start() {
+  startTranslating();   // Hebrew: right-to-left, every text translated as it appears
+  const langBtn = $("lang");
+  langBtn.textContent = isHebrew ? "English" : "עברית";
+  langBtn.lang = isHebrew ? "en" : "he";
+  langBtn.title = isHebrew ? "Switch to English" : "החלפה לעברית";
+  langBtn.onclick = () => setLang(isHebrew ? "en" : "he");
   try {
     api.info = await api.get("/api/info");
   } catch {

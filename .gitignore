@@ -16,3 +16,6 @@ __pycache__/
 
 # Half-finished sound uploads
 sounds/*.upload
+
+# Downloaded voice models (large, and their licences don't allow redistribution here)
+voices/

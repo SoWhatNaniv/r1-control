@@ -1,5 +1,6 @@
 // Backend selection (simulator / real robot), simulator options, home, log.
 import { h } from "../ui.js";
+import { isHebrew } from "../i18n.js";
 
 export default {
   id: "robot", title: "Robot", slot: "side",
@@ -46,8 +47,8 @@ export default {
     const safeOn = h("input", { type: "checkbox" });
     const speed = h("input", { type: "range", min: 5, max: 180, step: 5 });
     const stiff = h("input", { type: "range", min: 10, max: 100, step: 5 });
-    const speedVal = h("span", { style: { width: "56px", textAlign: "right" } });
-    const stiffVal = h("span", { style: { width: "56px", textAlign: "right" } });
+    const speedVal = h("span.num", { style: { width: "56px", textAlign: "end" } });
+    const stiffVal = h("span.num", { style: { width: "56px", textAlign: "end" } });
     const confirmOff = h("button.btn.danger", { hidden: true, onclick: () => {
       api.send({ type: "safety", enabled: false }); confirmOff.hidden = true; } }, "Yes, turn safety off on the real robot");
     safeOn.onchange = () => {
@@ -60,8 +61,8 @@ export default {
     stiff.onchange = () => api.send({ type: "safety", gain_scale: Number(stiff.value) / 100 });
     const safetyCard = h("div.card", {}, h("h3", {}, "Safety mode"),
       h("label.check", {}, safeOn, h("b", {}, "Slow & soft"), h("span.note", {}, " (always on when a real robot connects)")),
-      h("div.row", {}, h("span.note", { style: { width: "70px" } }, "Max speed"), h("div.grow", {}, speed), speedVal),
-      h("div.row", {}, h("span.note", { style: { width: "70px" } }, "Stiffness"), h("div.grow", {}, stiff), stiffVal),
+      h("div.row", {}, h("span.note", { style: { minWidth: "70px" } }, "Max speed"), h("div.grow", {}, speed), speedVal),
+      h("div.row", {}, h("span.note", { style: { minWidth: "70px" } }, "Stiffness"), h("div.grow", {}, stiff), stiffVal),
       h("div.note", { style: { marginTop: "6px" } }, "Every joint moves at most this fast, whatever the gesture asks, and the motors ",
         "push softer so the robot gives way if it hits something. Gestures play in slow motion; slightly ",
         "softer joints also sag a little under gravity. Try it in the simulator first."),
@@ -69,7 +70,7 @@ export default {
 
     const logEl = h("div.log");
     api.on("log", (e) => {
-      const t = new Date(e.t * 1000).toLocaleTimeString();
+      const t = new Date(e.t * 1000).toLocaleTimeString(isHebrew ? "he-IL" : undefined);
       logEl.append(h("div." + e.level, {}, h("time", {}, t), e.msg));
       while (logEl.childElementCount > 150) logEl.firstChild.remove();
       logEl.scrollTop = logEl.scrollHeight;

@@ -170,7 +170,17 @@ def create_app(pin: str, desktop_viewer: bool = False, fake_robot: bool = False)
 
     @app.get("/api/info", dependencies=[Depends(require_auth)])
     def info():
-        return {"joints": joint_groups(), "backends": BACKENDS, "status": session().status()}
+        from r1 import speech
+        installed = speech.available()
+        return {"joints": joint_groups(), "backends": BACKENDS, "status": session().status(),
+                "hebrew_voices": [{"id": v, "label": label, "installed": installed[v]} for v, label in speech.VOICES.items()]}
+
+    @app.get("/api/speech/{clip}", dependencies=[Depends(require_auth)])
+    def speech_clip(clip: str):
+        try:
+            return Response(session().speech_clip(clip), media_type="audio/wav")
+        except SessionError as e:
+            raise HTTPException(404, str(e))
 
     @app.get("/api/scene", dependencies=[Depends(require_auth)])
     def scene_meta():
@@ -314,6 +324,7 @@ def create_app(pin: str, desktop_viewer: bool = False, fake_robot: bool = False)
             "arm_control":   lambda m: s.set_arm_control(bool(m["on"])),
             "arm_action":    lambda m: s.run_arm_action(m.get("id"), m.get("name")),
             "say":           lambda m: s.say(m["text"]),
+            "hebrew_voice":  lambda m: s.set_hebrew_voice(m["voice"]),
             "volume":        lambda m: s.set_volume(m["percent"]),
             "led":           lambda m: s.set_led(*m["rgb"]),
             "play_sound":    lambda m: s.play_sound(m["name"]),

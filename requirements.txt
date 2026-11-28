@@ -5,6 +5,8 @@ rich>=13.7
 fastapi>=0.110
 uvicorn>=0.29
 fast-simplification>=0.1
+espeakng-loader>=0.2.4
+piper-tts>=1.8
 
 # dev / tests
 pytest>=8.0

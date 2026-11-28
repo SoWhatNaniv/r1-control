@@ -134,7 +134,7 @@ class SimLoco:
         self.speed_mode = 0
 
     def move(self, vx: float, vy: float, wz: float) -> None:
-        if self._sim.fsm != FSM_WALK:
+        if self._sim.fsm != FSM_WALK and (vx or vy or wz):   # "stand still" is always fine
             raise RuntimeError("the robot only walks after Start")
         clip = lambda v, m: max(-m, min(m, v))
         self._sim.set_walk_velocity(clip(vx, MAX_VX), clip(vy, MAX_VY), clip(wz, MAX_WZ), 1.0)

@@ -10,7 +10,7 @@ screenshots) rather than only describing them.
 
 - `bash setup.sh` rebuilds `.venv` (Python **3.12**, not 3.13+: cyclonedds 0.10.2 breaks there)
   and the git-ignored `third_party/cyclonedds` + `third_party/unitree_sdk2_python`.
-- `make test` runs 129 tests (about 45 s) and must stay green.
+- `make test` runs 136 tests (about 45 s) and must stay green. The Hebrew translator test needs Node.
 - Entry points: `r1` (app/cli.py), `r1-web` (server/main.py), `r1-dashboard`.
 - When killing test servers, don't put the pkill pattern in a command whose own text matches it
   (that kills the shell itself, exit 144). Use `pgrep -f "r1-we[b]"`.
@@ -60,6 +60,17 @@ screenshots) rather than only describing them.
 - `Robot.controllable_joints()`: home/hold/STOP only touch those (arm-SDK joints while walking), or
   every gesture ending in home would "skip the legs" and pretend moves would freeze the stand-in's legs.
 - Loco `shake_hand` starts with task 2 (offer), then 3, like Unitree's clients.
+- Hebrew speech (`src/r1/speech.py`): the robot's TTS has no Hebrew, so text with Hebrew letters is
+  synthesised on the PC and streamed like a sound file. eSpeak goes through ctypes on the
+  espeakng-loader library (the call is `espeak_Synth`, not espeak_Synthesize). Every good offline
+  Hebrew voice is NON-COMMERCIAL (Piper he_IL-saspeech: SASPEECH licence; Phonikud and MMS: CC-BY-NC),
+  so the session always starts on eSpeak and the Voice tab shows the licence. The Piper model is
+  not committed (`voices/`, `make hebrew-voice`, md5-checked).
+- Hebrew UI (`web/js/i18n.js`): panels keep writing English; a MutationObserver translates text
+  nodes and placeholder/title/aria-label via `i18n_he.js` (exact texts + regex patterns, groups
+  re-translated). `h()` merges neighbouring strings so split sentences are one key. Canvas text
+  must call `t()` itself (charts.js). Numbers with units need `.num` (LTR isolate) and range
+  inputs stay LTR, or "30°/s" shows as "s/30°" and the sideways slider would reverse.
 - Log entries can carry browser instructions (`say`, `sound`, `sound_stop`); the browser ignores
   them on replayed history (`replay: true` on the hello message), or reconnecting would re-speak.
 

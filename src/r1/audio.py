@@ -38,11 +38,27 @@ def load_wav(path: str | Path) -> bytes:
         x = np.frombuffer(raw, "<i4").astype(np.float32) / 2**31
     else:
         raise ValueError(f"{Path(path).name}: {8 * width}-bit WAV files aren't supported")
-    x = x.reshape(-1, channels).mean(axis=1)
+    return to_robot_pcm(x.reshape(-1, channels).mean(axis=1), rate)
+
+
+def to_robot_pcm(x: np.ndarray, rate: int) -> bytes:
+    """Mono float samples (-1..1) at any rate → 16 kHz 16-bit little-endian, the robot's format."""
     if rate != RATE and len(x):
         t = np.arange(int(len(x) * RATE / rate)) * rate / RATE
         x = np.interp(t, np.arange(len(x)), x)
     return (np.clip(x, -1, 1) * 32767).astype("<i2").tobytes()
+
+
+def pcm_to_wav(pcm: bytes, rate: int = RATE) -> bytes:
+    """Robot-format samples wrapped as a WAV file (for the browser)."""
+    import io
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        w.writeframes(pcm)
+    return buf.getvalue()
 
 
 class Audio:

@@ -1,6 +1,7 @@
 // Live line chart under the 3D view: pick joints and a quantity, see the last N seconds.
 // Draws only when new data arrives and the chart is visible. Hover shows a crosshair readout.
 import { h, deg } from "../ui.js";
+import { t } from "../i18n.js";
 
 // Validated categorical order (dataviz reference palette, light surface #FBFCFD). Fixed order, never cycled.
 const SERIES = ["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4", "#008300", "#6250d6", "#e34948"];
@@ -12,7 +13,8 @@ const niceStep = (raw) => {
 const QUANTITIES = { position: [0, "°", deg], velocity: [1, "°/s", deg], torque: [2, "Nm", (v) => v], target: [3, "°", deg], temperature: [4, "°C", (v) => v] };
 const fmt = (v, digits) => (Number(v.toFixed(digits)) || 0).toFixed(digits);   // never "-0.0"
 const INK = "#1d2230", MUTED = "#697185", GRID = "#e6e9ef", AXIS = "#c4cad6";
-const label = (name) => ({ IMU_ROLL: "body roll", IMU_PITCH: "body pitch" }[name] || name.toLowerCase().replace(/_/g, " "));
+// The canvas isn't translated with the page (i18n.js), so its labels go through t() here
+const label = (name) => t({ IMU_ROLL: "body roll", IMU_PITCH: "body pitch" }[name] || name.toLowerCase().replace(/_/g, " "));
 
 export default {
   id: "charts", title: "Charts", slot: "bottom",
@@ -101,7 +103,7 @@ export default {
       const y = (v) => T + (1 - (v - lo) / (hi - lo)) * (H - T - B);
 
       // recessive grid + axis labels in muted ink
-      c.font = "12px Barlow, system-ui"; c.lineWidth = 1;
+      c.font = "12px Barlow, Heebo, system-ui"; c.lineWidth = 1;
       ticks.forEach((v, i) => {
         const yy = Math.round(y(v)) + 0.5, top = i === ticks.length - 1;
         c.strokeStyle = i === 0 ? AXIS : GRID;

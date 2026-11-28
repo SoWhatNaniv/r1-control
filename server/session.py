@@ -75,6 +75,9 @@ class RobotSession:
         self.busy_kind: str | None = None   # "motion" or "arm_action"
         self._sound_thread: threading.Thread | None = None
         self._browser_sound = False
+        self.hebrew_voice = "espeak"   # free for any use; "piper" sounds natural but is non-commercial only
+        self._clips: collections.OrderedDict[str, bytes] = collections.OrderedDict()   # Hebrew speech for the browser
+        self._clip_seq = 0
         self.backend = ""
         self.interface = "eth0"
         self.fixed_base = True
@@ -446,6 +449,9 @@ class RobotSession:
         text = " ".join(str(text).split())[:300]
         if not text:
             raise SessionError("Type something to say")
+        from r1 import speech
+        if speech.has_hebrew(text):
+            return self._say_hebrew(text)
         voice = self._voice()
         if voice is None:
             self.log(f"🗣 {text}", say=text)
@@ -455,6 +461,42 @@ class RobotSession:
         except RuntimeError as e:
             raise SessionError(f"Speech failed: {e}") from None
         self.log(f"🗣 Robot says: {text}")
+
+    def _say_hebrew(self, text: str) -> None:
+        """The robot's voice can't speak Hebrew: make the audio here and play it like a sound file."""
+        from r1 import speech
+        try:
+            pcm = speech.synthesize(text, self.hebrew_voice)
+        except RuntimeError as e:
+            raise SessionError(f"Hebrew speech failed: {e}") from None
+        voice = self._voice()
+        if voice is None:   # simulator: the browser plays the clip
+            from r1.audio import pcm_to_wav
+            self._clip_seq += 1
+            clip = f"{self._clip_seq}.wav"
+            self._clips[clip] = pcm_to_wav(pcm)
+            while len(self._clips) > 10:
+                self._clips.popitem(last=False)
+            self.log(f"🗣 {text}", say=text, clip=clip)
+            self._browser_sound = True
+            return
+        self._play_pcm(voice, pcm, f"🗣 Robot says: {text}")
+
+    def speech_clip(self, clip: str) -> bytes:
+        try:
+            return self._clips[clip]
+        except KeyError:
+            raise SessionError("That speech has expired") from None
+
+    def set_hebrew_voice(self, voice: str) -> None:
+        from r1 import speech
+        if voice not in speech.VOICES:
+            raise SessionError(f"Unknown voice '{voice}'")
+        if not speech.available()[voice]:
+            raise SessionError("The natural Hebrew voice isn't installed. Run: make hebrew-voice" if voice == "piper"
+                               else "eSpeak isn't installed. Run: bash setup.sh")
+        self.hebrew_voice = voice
+        self.log(f"Hebrew voice: {speech.VOICES[voice]}", "warn" if voice == "piper" else "info")
 
     def set_volume(self, percent: int) -> None:
         percent = max(0, min(100, int(percent)))
@@ -490,6 +532,10 @@ class RobotSession:
             pcm = load_wav(path)
         except (OSError, ValueError, EOFError) as e:
             raise SessionError(f"Couldn't read {name}: {e}") from None
+        self._play_pcm(voice, pcm, f"♪ Robot plays {name}")
+
+    def _play_pcm(self, voice, pcm: bytes, message: str) -> None:
+        """Stream audio to the robot's speaker in the background (it takes as long as the sound)."""
         self.stop_sound(quiet=True)
 
         def play():
@@ -498,7 +544,7 @@ class RobotSession:
             except RuntimeError as e:
                 self.log(f"Sound failed: {e}", "error")
 
-        self.log(f"♪ Robot plays {name}")
+        self.log(message)
         self._sound_thread = threading.Thread(target=play, daemon=True)
         self._sound_thread.start()
 
@@ -533,7 +579,8 @@ class RobotSession:
                 "upper_body": [j.name for j in ARM_SDK_JOINTS] if self.backend in WALK_BACKENDS else None,
                 "busy_kind": self.busy_kind,
                 "fsm": self.fsm, "fsm_label": FSM_NAMES.get(self.fsm, f"State {self.fsm}") if self.fsm is not None else None,
-                "speed_mode": self.speed_mode, "led": self.led, "volume": self.volume}
+                "speed_mode": self.speed_mode, "led": self.led, "volume": self.volume,
+                "hebrew_voice": self.hebrew_voice}
 
     def snapshot(self) -> tuple[dict, dict, tuple | None]:
         """(joint table for the UI, raw positions for the 3D mirror, base pose)."""
