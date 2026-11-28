@@ -362,6 +362,42 @@ def test_turning_arm_control_off_keeps_walking():
         s.close()
 
 
+def test_moves_list_mid_switch_says_wait_not_crash():
+    """Found by clicking: the Moves tab asked for the list while a switch had cleared the clients
+    but not yet the backend name, and the server answered with a 500 (AttributeError)."""
+    from r1.gestures import GestureRegistry
+    from server.main import GESTURES
+    from server.session import RobotSession, SessionError
+    s = RobotSession(GestureRegistry(GESTURES))
+    try:
+        s.switch_backend("sim_walk")
+        s.loco = s.arms = None   # what _shutdown leaves while the new backend starts
+        for call in (s.arm_action_list, lambda: s.run_arm_action(27), lambda: s.loco_action("stop")):
+            with pytest.raises(SessionError, match="Still connecting"):
+                call()
+    finally:
+        s.close()
+
+
+def test_failed_controller_command_is_reported_once():
+    """The clicker gets the error as a reply, so the log line is marked quiet: no second pop-up."""
+    from r1.gestures import GestureRegistry
+    from server.main import GESTURES
+    from server.session import RobotSession, SessionError
+    s = RobotSession(GestureRegistry(GESTURES))
+    try:
+        s.switch_backend("sim_walk")
+        def refuse():
+            raise RuntimeError("the controller refused")
+        s.loco.start = refuse
+        with pytest.raises(SessionError):
+            s.loco_action("start")
+        errors = [e for e in s.logs_since(0) if e["level"] == "error"]
+        assert errors and all(e.get("quiet") for e in errors)
+    finally:
+        s.close()
+
+
 def test_half_started_backend_is_closed(monkeypatch):
     """The robot connected but the walking service failed: the connection must not be left open."""
     import r1.loco

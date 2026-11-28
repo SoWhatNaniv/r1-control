@@ -94,6 +94,7 @@ class RobotSession:
         self._loco_err_at = 0.0
         self._heat_seen: dict[str, str] = {}   # joint → "warm"/"hot" already logged
         threading.Thread(target=self._loco_sender, daemon=True, name="loco-sender").start()
+        self._fsm_poke = threading.Event()   # set after a controller command: re-read the state now
         threading.Thread(target=self._fsm_poller, daemon=True, name="fsm-poller").start()
         self.switch_backend("sim")
 
@@ -149,7 +150,7 @@ class RobotSession:
                     if not self._fake_robot:
                         self._check_walking_controller()
             except Exception as e:
-                self.log(f"Could not start {BACKENDS[kind]}: {e}", "error")
+                self.log(f"Could not start {BACKENDS[kind]}: {e}", "error", quiet=kind == "sim")   # sim: raised below
                 if robot is not None:   # connected, but a later step failed: don't leave it listening
                     try:
                         robot.disconnect()
@@ -340,9 +341,10 @@ class RobotSession:
         try:
             getattr(self.loco, action)()
         except RuntimeError as e:
-            self.log(f"Walking: {action.replace('_', ' ')} failed: {e}", "error")
+            self.log(f"Walking: {action.replace('_', ' ')} failed: {e}", "error", quiet=True)   # the raise tells the clicker
             raise SessionError(f"{action.replace('_', ' ').capitalize()} failed: {e}") from None
         self.log(f"Walking: {action.replace('_', ' ')}")
+        self._fsm_poke.set()   # the badge shows the new state at once, not up to 2 s later
 
     def loco_move(self, vx: float, vy: float, wz: float) -> None:
         """Returns at once; the sender thread delivers the newest command."""
@@ -379,7 +381,8 @@ class RobotSession:
 
     def _fsm_poller(self) -> None:
         while True:
-            time.sleep(2.0)
+            self._fsm_poke.wait(2.0)
+            self._fsm_poke.clear()
             loco = self.loco
             try:
                 fsm = loco.fsm() if loco is not None else None
@@ -412,17 +415,22 @@ class RobotSession:
 
     def arm_action_list(self) -> dict:
         self._require_walking()
+        arms = self.arms   # a backend switch on another thread may clear self.arms
+        if arms is None:
+            raise SessionError("Still connecting to the robot. Try again in a moment.")
         try:
-            presets, recorded = self.arms.list()
+            presets, recorded = arms.list()
         except RuntimeError as e:
             raise SessionError(f"Couldn't get the robot's moves: {e}") from None
         return {"presets": presets, "recorded": recorded, "simulated": self.backend == "sim_walk"}
 
     def run_arm_action(self, action_id: int | None = None, name: str | None = None) -> None:
         self._require_walking()
+        arms = self.arms   # a backend switch on another thread may clear self.arms
+        if arms is None or self.robot is None:
+            raise SessionError("Still connecting to the robot. Try again in a moment.")
         if self.robot.engaged:
             raise SessionError("Turn arm control off first: the robot's own moves need the arms")
-        arms = self.arms
         if action_id is not None:
             aid = int(action_id)
             self._start_motion(f"Robot move: {name or aid}", lambda robot: arms.run(aid), kind="arm_action")
@@ -627,6 +635,8 @@ class RobotSession:
         if self.backend not in WALK_BACKENDS:
             raise SessionError("This needs a walking mode: choose 'Simulator: walking' or "
                                "'Real robot: walking' in the Robot tab")
+        if self.loco is None:   # mid-switch: the backend is set, the clients aren't yet
+            raise SessionError("Still connecting to the robot. Try again in a moment.")
 
     def _joint_control_ok(self) -> bool:
         return self.backend in JOINT_BACKENDS or bool(getattr(self.robot, "engaged", False))

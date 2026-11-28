@@ -121,6 +121,7 @@ code, kbd { font-family: var(--font); }
 .btn.primary, button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
 .btn.primary:hover:not(:disabled) { background: #3542c0; border-color: #3542c0; }
 .btn.danger { color: var(--stop); border-color: #e9b4b0; }
+.btn.on { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }   /* a toggle that is on */
 .btn.danger:hover:not(:disabled) { border-color: var(--stop); background: #fdf1f0; }
 .btn.small { min-height: 28px; padding: 3px 9px; font-size: 13px; }
 .btn.ghost { border-color: transparent; background: transparent; color: var(--muted); }
@@ -228,13 +229,15 @@ details.group > .joint:last-child { margin-bottom: 12px; }
 /* ---------- editor ---------- */
 .steps { margin: 0; padding-inline-start: 20px; color: var(--ink-2); }
 .steps li + li { margin-top: 4px; }
-.kf { display: grid; grid-template-columns: 26px 1fr auto; gap: 4px 8px; align-items: center; padding: 10px 0; border-top: 1px solid var(--line); }
+/* number | times, then buttons and joints under them: fits the narrowest sidebar */
+.kf { display: grid; grid-template-columns: 26px minmax(0, 1fr); gap: 6px 8px; align-items: center; padding: 10px 0; border-top: 1px solid var(--line); }
 .kf .idx { width: 24px; height: 24px; border-radius: 50%; background: var(--sunk); border: 1px solid var(--line-strong);
   display: grid; place-items: center; font-size: 13px; font-weight: 600; }
-.kf .times { display: flex; gap: 6px; align-items: center; font-size: 13px; color: var(--ink-2); }
+.kf .times { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; font-size: 13px; color: var(--ink-2); }
+.kf .times .t { display: inline-flex; gap: 6px; align-items: center; white-space: nowrap; }
 .kf .times input { width: 62px; min-height: 30px; padding: 3px 6px; }
-.kf .ops { display: flex; gap: 3px; }
-.kf .joints-list { grid-column: 2 / 4; font-size: 13px; color: var(--muted); }
+.kf .ops { grid-column: 2; display: flex; flex-wrap: wrap; gap: 4px; }
+.kf .joints-list { grid-column: 2; font-size: 13px; color: var(--muted); }
 
 /* ---------- log ---------- */
 .log { max-height: 240px; overflow-y: auto; font-size: 13px; line-height: 1.6; color: var(--ink-2); }
@@ -268,6 +271,7 @@ details.group > .joint:last-child { margin-bottom: 12px; }
 .pad .knob { position: absolute; z-index: 1; width: 62px; height: 62px; left: 64px; top: 64px; border-radius: 50%; background: var(--accent);
   box-shadow: 0 4px 12px rgba(67, 81, 214, .35); pointer-events: none; }
 .pad-label { text-align: center; font-size: 13px; color: var(--muted); margin-top: 6px; }
+.pad-label.hint { color: var(--accent); font-weight: 600; }
 
 /* ---------- toasts ---------- */
 #toasts { position: fixed; bottom: 26px; left: 50%; transform: translateX(-50%); z-index: 60; display: flex; flex-direction: column;

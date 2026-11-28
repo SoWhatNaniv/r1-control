@@ -11,6 +11,19 @@ export default {
     const { api, toast } = ctx;
     let frames = [];          // [{duration, hold, pose: {JOINT: rad}}]
     let editingId = null;     // "kf:..." when editing a saved gesture
+    let savedAs = "[]";       // frames as last saved/loaded: anything else is unsaved work
+    const dirty = () => JSON.stringify(frames) !== savedAs;
+
+    /** Two-click confirm for destructive buttons; the armed state wears off after 4 s. */
+    const confirmTwice = (btn, armedText) => {
+      let timer = null, idle = null;
+      return () => {
+        if (timer) { clearTimeout(timer); timer = null; btn.textContent = idle; return true; }
+        idle = btn.textContent; btn.textContent = armedText;
+        timer = setTimeout(() => { timer = null; btn.textContent = idle; }, 4000);
+        return false;
+      };
+    };
 
     const label = h("input.grow", { type: "text", placeholder: "Name, e.g. Salute", "aria-label": "Gesture name" });
     const category = h("input", { type: "text", placeholder: "Category", value: "Recorded", "aria-label": "Category", style: { width: "130px" } });
@@ -48,18 +61,24 @@ export default {
 
     const play = (subset, home) => api.send({ type: "run_keyframes", keyframes: subset, return_home: home });
 
+    const status = () => {
+      header.textContent = editingId ? `Editing ${label.value.trim() || editingId}` + (dirty() ? " (unsaved changes)" : "")
+        : frames.length ? "New gesture (unsaved)" : "";
+      playBtn.disabled = saveBtn.disabled = !frames.length;
+    };
     const render = () => {
-      header.textContent = editingId ? `Editing ${editingId}` : frames.length ? "New gesture (unsaved)" : "";
+      status();
       saveBtn.textContent = editingId ? "Save changes" : "Save as new";
       delBtn.hidden = !editingId;
       list.replaceChildren(...frames.map((f, i) => {
         const num = (key, min, max) => h("input", { type: "number", min, max, step: 0.1, value: f[key],
-          onchange: (e) => (f[key] = Math.min(max, Math.max(min, Number(e.target.value) || min))) });
+          onchange: (e) => { f[key] = Math.min(max, Math.max(min, Number(e.target.value) || min)); e.target.value = f[key]; status(); } });
         const move = (d) => () => { const j = i + d; if (j < 0 || j >= frames.length) return; [frames[i], frames[j]] = [frames[j], frames[i]]; render(); };
-        const names = Object.entries(f.pose).map(([n, v]) => `${n.toLowerCase()} ${deg(v).toFixed(0)}°`).join(", ");
+        const names = Object.entries(f.pose).map(([n, v]) => `${n.toLowerCase().replace(/_/g, " ")} ${deg(v).toFixed(0)}°`).join(", ");
         return h("div.kf", {},
           h("span.idx", {}, i + 1),
-          h("div.times", {}, "move", num("duration", 0.05, 30), "s  hold", num("hold", 0, 30), "s"),
+          h("div.times", {}, h("label.t", {}, "move", num("duration", 0.05, 30), "s"),
+            h("label.t", {}, "hold", num("hold", 0, 30), "s")),
           h("div.ops", {},
             h("button.btn.small", { title: "Go to this pose", onclick: () => play([{ ...f, pose: poseAt(i), duration: 1.0, hold: 0 }], false) }, "Go"),
             h("button.btn.small", { title: "Replace with the current pose", onclick: () => capture(i) }, "Set"),
@@ -78,6 +97,7 @@ export default {
       try {
         const res = editingId ? await api.put(`/api/gestures/${editingId}`, body) : await api.post("/api/gestures", body);
         editingId = res.id;
+        savedAs = JSON.stringify(frames);
         api.emit("gestures-changed", res);
         toast(`Saved "${body.label}"`);
         render();
@@ -85,30 +105,33 @@ export default {
     };
 
     const remove = async () => {
-      if (!editingId || !del.confirming) { del.confirming = true; delBtn.textContent = "Click again to delete"; return; }
+      if (!editingId || !confirmDelete()) return;
       try {
         api.emit("gestures-changed", await api.del(`/api/gestures/${editingId}`));
         toast("Gesture deleted");
         newGesture();
       } catch (e) { toast(e.message, "error"); }
     };
-    const del = { confirming: false };
-
     const newGesture = () => {
-      frames = []; editingId = null; label.value = ""; category.value = "Recorded"; returnHome.checked = true;
-      del.confirming = false; delBtn.textContent = "Delete gesture";
+      frames = []; editingId = null; savedAs = "[]"; label.value = ""; category.value = "Recorded"; returnHome.checked = true;
       render();
     };
+    // Unsaved keyframes take a second click to throw away
+    const startOver = () => { if (!dirty() || confirmDiscard()) newGesture(); };
 
     api.on("edit-gesture", (g) => {
       frames = structuredClone(g.keyframes);
       editingId = g.id; label.value = g.label; category.value = g.category; returnHome.checked = g.return_home;
-      del.confirming = false; delBtn.textContent = "Delete gesture";
+      savedAs = JSON.stringify(frames);
       render();
     });
 
     const saveBtn = h("button.btn.primary", { onclick: save }, "Save as new");
     const delBtn = h("button.btn.danger", { onclick: remove, hidden: true }, "Delete gesture");
+    const confirmDelete = confirmTwice(delBtn, "Click again to delete");
+    const playBtn = h("button.btn", { onclick: () => frames.length && play(frames, returnHome.checked) }, "Play");
+    const overBtn = h("button.btn", { onclick: () => startOver() }, "Start over");
+    const confirmDiscard = confirmTwice(overBtn, "Click again to discard");
 
     el.append(
       h("div.card", {}, h("h3", {}, "How it works"),
@@ -119,9 +142,9 @@ export default {
       h("div.card", {},
         h("div.row", {},
           h("button.btn.primary", { onclick: () => capture() }, "Add keyframe"),
-          h("button.btn", { onclick: () => frames.length && play(frames, returnHome.checked) }, "Play"),
+          playBtn,
           h("button.btn", { onclick: () => api.send({ type: "run_gesture", id: "py:home" }) }, "Home"),
-          h("button.btn", { onclick: newGesture }, "Start over")),
+          overBtn),
         h("div.row", {}, h("label.check.note", {}, onlyMoved, "Store only joints that moved (gestures combine better)")),
         h("div.row", {}, header), list),
       h("div.card", {}, h("h3", {}, "Save gesture"),

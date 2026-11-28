@@ -7,6 +7,9 @@ const READY = [["stance", "Stand"], ["start", "Start walking mode"], ["stop", "S
 const FLOOR = [["stand_up", "Get up (from lying)"], ["lie_down", "Lie down"]];
 const HANDS = [["wave_hand", "Wave hand"], ["shake_hand", "Shake hand (press again to let go)"]];
 const KEYS = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] };
+// Controller states that won't drive: motors off, limp, standing, getting up, lying down (src/r1/loco.py)
+const NOT_WALKING = [0, 1, 4, 701, 702];
+const WALK_MODE = 811;
 
 export default {
   id: "walk", title: "Walk", slot: "side",
@@ -15,6 +18,8 @@ export default {
     const notice = infobox();
     const fsmPill = h("span.pill", {}, "…");
     const scale = h("input", { type: "range", min: 10, max: 100, value: 50 });
+    const scaleVal = h("span.num", { style: { width: "44px", textAlign: "end" } }, "50%");
+    scale.oninput = () => (scaleVal.textContent = `${scale.value}%`);
     const idle = "Not moving";
     const readout = h("div.pad-label", {}, idle);
     const describe = (vx, vy, wz) => [
@@ -27,7 +32,8 @@ export default {
     const knob = h("div.knob");
     const pad = h("div.pad", {}, knob);
     let vec = { x: 0, y: 0 }, active = false;
-    const setKnob = (x, y) => { knob.style.left = `${60 + x * 60}px`; knob.style.top = `${60 + y * 60}px`; };
+    const KNOB_C = 64;   // (pad 190 − knob 62) / 2: the knob's resting place, as in app.css
+    const setKnob = (x, y) => { knob.style.left = `${KNOB_C + x * KNOB_C}px`; knob.style.top = `${KNOB_C + y * KNOB_C}px`; };
     const fromEvent = (e) => {
       const r = pad.getBoundingClientRect();
       let x = (e.clientX - r.left - r.width / 2) / (r.width / 2);
@@ -36,10 +42,19 @@ export default {
       if (len > 1) { x /= len; y /= len; }
       vec = { x, y }; setKnob(x, y);
     };
-    pad.addEventListener("pointerdown", (e) => { if (!api.status?.walking) return; active = true; pad.setPointerCapture(e.pointerId); fromEvent(e); });
+    // The controller refuses to move unless it is in walking mode: say so instead of sending
+    const notWalkReady = () => NOT_WALKING.includes(api.status?.fsm);
+    const hint = () => { readout.textContent = "Press Start walking mode first"; readout.classList.add("hint"); };
+    pad.addEventListener("pointerdown", (e) => {
+      if (!api.status?.walking) return;
+      if (notWalkReady()) return hint();
+      active = true; pad.setPointerCapture(e.pointerId); fromEvent(e);
+    });
     // STOP wins over a held stick: drop it; it takes a fresh press to drive again
     let latched = false;
-    api.on("stop", () => { active = false; latched = true; vec = { x: 0, y: 0 }; setKnob(0, 0); strafe.value = 0; strafe.blur(); keys.clear(); });
+    // "Stop moving" too: a held key or stick would otherwise re-send "walk" 0.1 s after the stop
+    const dropInput = () => { active = false; latched = true; vec = { x: 0, y: 0 }; setKnob(0, 0); strafe.value = 0; strafe.blur(); keys.clear(); readout.textContent = idle; };
+    api.on("stop", dropInput);
     pad.addEventListener("pointermove", (e) => active && fromEvent(e));
     const release = () => {
       if (!active) return;
@@ -58,6 +73,7 @@ export default {
     window.addEventListener("keydown", (e) => {
       if (el.hidden || !(e.key in KEYS) || !api.status?.walking || (e.target instanceof Element && e.target.matches("input, select, textarea"))) return;
       e.preventDefault();
+      if (notWalkReady()) return hint();
       if (!e.repeat) { latched = false; keys.add((e.shiftKey && (e.key === "ArrowLeft" || e.key === "ArrowRight") ? "Shift+" : "") + e.key); }
     });
     window.addEventListener("keyup", (e) => {
@@ -87,14 +103,23 @@ export default {
       const stick = active ? vec : kv;
       const side = latched ? 0 : Number(strafe.value) / 100 || kv.side;
       if (!api.status?.walking || (!active && !kv.x && !kv.y && side === 0)) return;
+      if (notWalkReady()) { strafe.value = 0; return hint(); }   // e.g. the sideways slider before Start
       const k = Number(scale.value) / 100;
       const vx = -stick.y * 0.5 * k, wz = -stick.x * 1.0 * k, vy = -side * 0.3 * k;
       readout.textContent = describe(vx, vy, wz);
       api.send({ type: "loco_move", vx, vy, wz });
     }, 100);
 
+    // "Start walking mode" is a toggle: in walking mode it reads "Stop walking mode" and sends the
+    // controller back to standing still (FSM 4, the same command as Stand)
+    const inWalkMode = () => api.status?.fsm === WALK_MODE;
+    const send = (name) => {
+      if (name === "stop") dropInput();
+      if (name === "start" && inWalkMode()) { dropInput(); name = "stance"; }
+      api.send({ type: "loco", action: name });
+    };
     const action = ([name, label]) => h("button.btn" + (name === "damp" ? ".danger" : ""),
-      { onclick: () => api.send({ type: "loco", action: name }), "data-action": name }, label);
+      { onclick: () => send(name), "data-action": name }, label);
     const ready = READY.map(action), floor = FLOOR.map(action), hands = HANDS.map(action);
     const buttons = [...ready, ...floor, ...hands];
 
@@ -122,11 +147,16 @@ export default {
       // Highlight the next step: limp or lying → Stand, standing → Start walking mode
       const next = !on || s.fsm === 811 ? null : s.fsm === 4 ? "start" : "stance";
       for (const b of ready) b.classList.toggle("primary", b.dataset.action === next);
+      const startBtn = ready.find((b) => b.dataset.action === "start");
+      startBtn.textContent = s.fsm === WALK_MODE ? "Stop walking mode" : "Start walking mode";
+      startBtn.classList.toggle("on", s.fsm === WALK_MODE);
       for (const b of buttons) b.disabled = !on;
       for (const b of hands) b.disabled = !on || !!s.arm_control;
       strafe.disabled = !on;
       speedMode.disabled = !on;
-      pad.style.opacity = on ? 1 : 0.4;
+      const drivable = on && !NOT_WALKING.includes(s.fsm);
+      pad.style.opacity = drivable ? 1 : 0.4;
+      if (drivable && readout.classList.contains("hint")) { readout.classList.remove("hint"); readout.textContent = idle; }
       fsmPill.textContent = on ? `Controller: ${s.fsm_label ?? "not answering"}` : "No walking controller";
       fsmPill.className = "pill " + (s.fsm === 811 ? "ok" : on && s.fsm == null ? "bad" : "");
       if (s.speed_mode != null && document.activeElement !== speedMode) speedMode.value = s.speed_mode;
@@ -135,7 +165,7 @@ export default {
       armState.textContent = s.arm_control ? "Arms follow this app" : "Controller has the arms";
       armState.className = "pill " + (s.arm_control ? "ok" : "");
       startNote.textContent = s.simulated
-        ? "Practice run: Stand → Start walking mode → drive. The simulator holds the robot up, so it can't fall."
+        ? "Practice run: Stand → Start walking mode → drive → Stop walking mode. The simulator holds the robot up, so it can't fall."
         : "Typical start: robot on the gantry → Stand → Start walking mode → lower it to the floor → drive. Keep the remote's emergency stop in reach.";
     };
     api.on("status", refresh);
@@ -148,7 +178,7 @@ export default {
         h("div.pad-label", {}, "Drag the knob: up/down = forward/back, left/right = turn. Or hold the arrow keys ",
           "(", h("kbd", {}, "Shift"), " + ", h("kbd", {}, "←"), h("kbd", {}, "→"), " steps sideways)."), readout,
         h("div.row", { style: { marginTop: "10px" } }, h("span.note", {}, "Sideways"), h("div.grow", {}, strafe)),
-        h("div.row", {}, h("span.note", {}, "Speed limit"), h("div.grow", {}, scale)),
+        h("div.row", {}, h("span.note", {}, "Speed limit"), h("div.grow", {}, scale), scaleVal),
         h("div.note", {}, "Hard limits on the server: 0.5 m/s forward, 0.3 m/s sideways, 1 rad/s turning.")),
       armCard,
       h("div.card", {}, h("h3", {}, "Unitree's hand gestures"), h("div.row", {}, hands),

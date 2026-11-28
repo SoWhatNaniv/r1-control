@@ -49,7 +49,11 @@ export default {
         { title: shown(s.name) ? "Remove this line" : "Body tilt is only drawn on the position and target charts. Click to remove.",
         onclick: () => { series = series.filter((x) => x !== s); renderLegend(); dirty = true; } },
         h("span.swatch", { style: { background: SERIES[s.slot] } }), label(s.name), h("span.x", { "aria-hidden": "true" }, "×"))));
-      addSel.disabled = series.length >= MAX_SERIES;
+      // Full: say why the menu is greyed out. Lines already drawn can't be picked twice
+      const full = series.length >= MAX_SERIES;
+      addSel.disabled = full;
+      addSel.options[0].textContent = full ? "Chart full: remove a line first" : "Add a line";
+      for (const o of [...addSel.options].slice(1)) o.disabled = series.some((s) => s.name === o.value);
     };
 
     api.on("telemetry", (t) => {
@@ -84,6 +88,15 @@ export default {
       const c = canvas.getContext("2d");
       c.setTransform(dpr, 0, 0, dpr, 0, 0);
       c.clearRect(0, 0, W, H);
+      if (!series.length) {   // empty state: say how to fill it
+        const msg = t("No lines. Pick a joint from “Add a line” to chart it.");
+        c.save();
+        c.fillStyle = MUTED; c.font = "14px Barlow, Heebo, system-ui"; c.textAlign = "center"; c.textBaseline = "middle";
+        c.direction = /[\u0590-\u05FF]/.test(msg) ? "rtl" : "ltr";   // the canvas itself is LTR
+        c.fillText(msg, W / 2, H / 2);
+        c.restore();
+        return;
+      }
       if (!buf.length) return;
       const tEnd = buf[buf.length - 1].t, tStart = tEnd - windowS;
       const vis = buf.filter((s) => s.t >= tStart);

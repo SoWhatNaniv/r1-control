@@ -115,6 +115,9 @@ function wireTopBar() {
     $("busy").textContent = s.busy ? `Running ${s.busy}` : "";
   });
   api.on("error", (m) => toast(m, "error"));
+  // Failures that happen in the background (a move the robot refused, a sound that failed) are
+  // logged, not answered: pop them up too, or the click looks like it did nothing
+  api.on("log", (e) => { if (e.level === "error" && !e.replay && !e.quiet) toast(e.msg, "error"); });
   api.on("unauthorized", () => location.reload());
 }
 

@@ -36,6 +36,9 @@ export default {
     const say = (t) => t.trim() && api.send({ type: "say", text: t });
     const sayBtn = h("button.btn.primary", { onclick: () => say(text.value) }, "Say it");
     text.addEventListener("keydown", (e) => { if (e.key === "Enter") say(text.value); });
+    const syncSay = () => (sayBtn.disabled = !text.value.trim());   // nothing typed: nothing to say
+    text.addEventListener("input", syncSay);
+    syncSay();
     const phrases = PHRASES.map((p) => h("button.btn", { onclick: () => say(p) }, p));
     const phrasesHe = PHRASES_HE.map((p) => h("button.btn", { onclick: () => say(p), dir: "rtl", lang: "he" }, p));
 
@@ -65,7 +68,7 @@ export default {
           const res = await fetch(`/api/sounds/${encodeURIComponent(name)}`, { method: "PUT", body: f, credentials: "same-origin" });
           if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail || res.statusText);
           showSounds(await res.json());
-        } catch (e) { toast(`${f.name}: ${e.message}`, "error"); }
+        } catch (e) { toast(e.message.includes(f.name) ? e.message : `${f.name}: ${e.message}`, "error"); }
       }
       upload.value = "";
     } });

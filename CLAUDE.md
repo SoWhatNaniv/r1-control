@@ -10,10 +10,11 @@ screenshots) rather than only describing them.
 
 - `bash setup.sh` rebuilds `.venv` (Python **3.12**, not 3.13+: cyclonedds 0.10.2 breaks there)
   and the git-ignored `third_party/cyclonedds` + `third_party/unitree_sdk2_python`.
-- `make test` runs 136 tests (about 45 s) and must stay green. The Hebrew translator test needs Node.
+- `make test` runs 138 tests (about 45 s) and must stay green. The Hebrew translator test needs Node.
 - Entry points: `r1` (app/cli.py), `r1-web` (server/main.py), `r1-dashboard`.
 - When killing test servers, don't put the pkill pattern in a command whose own text matches it
-  (that kills the shell itself, exit 144). Use `pgrep -f "r1-we[b]"`.
+  (that kills the shell itself, exit 144). Use `pgrep -f "r1-we[b]"`, and kill and restart in
+  separate commands: a restart's own `--port 8765` also matches a `port 876[5]` pattern.
 
 ## Verified facts (taken from Unitree's own files; no need to re-check)
 
@@ -44,7 +45,8 @@ screenshots) rather than only describing them.
   3–10 s) and the session lock run through `asyncio.to_thread` from a per-connection queue.
   STOP skips the queue and empties it. Walking moves go through the single "newest only" sender
   thread (`session._loco_sender`). Any new handler that touches hardware or the lock goes
-  the same way. Any new client-side stream (walk, teleop) must obey the "stop" event latch.
+  the same way. Any new client-side stream (walk, teleop) must obey the "stop" event latch. The Walk tab's
+  "Stop moving" latches the same way (`dropInput`), or a held key re-sends "walk" 0.1 s later.
 - **No browser caching.** Middleware sends `Cache-Control: no-cache`, the mesh URL carries
   `?v=<hash>`, and `index.html` links `/static/<web_version()>/...`. Keep CSS font URLs relative.
 - Unitree SDK wrappers (`Move`, `Damp`, `StandUp`...) drop the RPC result code, so
@@ -71,6 +73,12 @@ screenshots) rather than only describing them.
   re-translated). `h()` merges neighbouring strings so split sentences are one key. Canvas text
   must call `t()` itself (charts.js). Numbers with units need `.num` (LTR isolate) and range
   inputs stay LTR, or "30°/s" shows as "s/30°" and the sideways slider would reverse.
+- Every non-replayed `error` log entry pops up in the browser (app.js), because background failures
+  (a move the robot refused) would otherwise look like a dead button. When a handler both logs and
+  raises, log with `quiet=True` so the clicker doesn't get two pop-ups.
+- Keyboard shortcuts for letters use `e.code` (physical key), not `e.key`: on a Hebrew layout Q types "/".
+- Session methods reached outside the lock (HTTP endpoints) must handle `loco`/`arms` being None
+  mid-switch: `_shutdown` clears them before the backend name changes.
 - Log entries can carry browser instructions (`say`, `sound`, `sound_stop`); the browser ignores
   them on replayed history (`replay: true` on the hello message), or reconnecting would re-speak.
 

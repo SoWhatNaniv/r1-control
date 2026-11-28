@@ -16,6 +16,9 @@ const KEYS = {
   n: ["HEAD_YAW", +1],         m: ["HEAD_YAW", -1],
 };
 
+// The physical key, so the letters work whatever the keyboard layout (Hebrew Q types "/")
+const keyOf = (e) => (/^Key[A-Z]$/.test(e.code) ? e.code.slice(3).toLowerCase() : e.key.toLowerCase());
+
 // Standard gamepad layout: axes 0/1 left stick, 2/3 right stick; buttons 6/7 triggers, 4/5 bumpers
 const PAD_AXES = [
   [1, "R_SHOULDER_PITCH", +1], [0, "R_SHOULDER_ROLL", +1],
@@ -40,11 +43,11 @@ export default {
       // Text boxes keep their keys; checkboxes, sliders and buttons don't (the enable box itself has focus)
       const typing = e.target instanceof Element && e.target.matches("select, textarea, input:not([type=checkbox], [type=radio], [type=range], [type=button])");
       if (!enabled || typing || e.ctrlKey || e.metaKey || e.altKey) return;
-      const key = e.key.toLowerCase();
+      const key = keyOf(e);
       if (key in KEYS) { held.add(key); e.preventDefault(); }
       if (key === " ") { if (!e.repeat) api.send({ type: "run_gesture", id: "py:home" }); e.preventDefault(); }
     });
-    window.addEventListener("keyup", (e) => held.delete(e.key.toLowerCase()));
+    window.addEventListener("keyup", (e) => held.delete(keyOf(e)));
     window.addEventListener("blur", () => held.clear());
 
     // After STOP, held keys and pushed sticks do nothing until everything is let go once

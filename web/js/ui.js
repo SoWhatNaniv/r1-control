@@ -55,9 +55,12 @@ export function jointsBlocked(api, s = api.status || api.info.status) {
     fixes(api).armControl];
 }
 
-export function toast(msg, kind = "info", ms = 3500) {
-  const el = h("div.toast" + (kind === "error" ? ".error" : ""), {}, msg);
-  document.getElementById("toasts").append(el);
+export function toast(msg, kind = "info", ms = kind === "error" ? 7000 : 3500) {
+  const box = document.getElementById("toasts");
+  for (const old of box.children) if (old.textContent === msg) old.remove();   // the same message once
+  const el = h("div.toast" + (kind === "error" ? ".error" : ""), { title: "Click to close", onclick: () => el.remove() }, msg);
+  box.append(el);
+  while (box.childElementCount > 4) box.firstChild.remove();   // a burst of errors can't fill the screen
   setTimeout(() => el.remove(), ms);
 }
 

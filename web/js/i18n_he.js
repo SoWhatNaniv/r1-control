@@ -70,6 +70,14 @@ export default {
     "A stand-in for Unitree's walking controller: the robot is held up and glides over the floor while its legs step. It follows the real controller's rules, but it is not a physics simulation of walking.":
       "תחליף לבקר ההליכה של Unitree: הרובוט מוחזק באוויר וגולש על הרצפה בזמן שהרגליים צועדות. הוא פועל לפי הכללים של הבקר האמיתי, אבל זו לא סימולציה פיזיקלית של הליכה.",
     "Reconnect": "התחברות מחדש",
+    "Connecting…": "מתחבר…",
+    "No lines. Pick a joint from “Add a line” to chart it.": "אין קווים. בחרו מפרק מתוך „הוספת קו” כדי להציג אותו בגרף.",
+    "Chart full: remove a line first": "הגרף מלא: הסירו קודם קו",
+    "Press Start walking mode first": "קודם לחצו על „הפעלת מצב הליכה”",
+    "Click to close": "לחצו לסגירה",
+    "Open the Walk tab": "פתיחת לשונית ההליכה",
+    "Home pose moves the arms: the walking controller has them right now.": "תנוחת הבית מזיזה את הידיים: בקר ההליכה שולט בהן כרגע.",
+    "Still connecting to the robot. Try again in a moment.": "עדיין מתחבר לרובוט. נסו שוב בעוד רגע.",
     "Safety mode": "מצב בטיחות",
     "Slow & soft": "לאט ורך",
     "(always on when a real robot connects)": "(תמיד פעיל כשמתחברים לרובוט אמיתי)",
@@ -139,6 +147,7 @@ export default {
     "Save changes": "שמירת השינויים",
     "Delete gesture": "מחיקת המחווה",
     "Click again to delete": "לחצו שוב כדי למחוק",
+    "Click again to discard": "לחצו שוב כדי לבטל את השינויים",
     "Gesture deleted": "המחווה נמחקה",
     "New gesture (unsaved)": "מחווה חדשה (לא נשמרה)",
     "No keyframes yet. Pose the robot, then press Add keyframe.": "אין עדיין תנוחות. העמידו את הרובוט בתנוחה ולחצו על הוספת תנוחה.",
@@ -149,7 +158,7 @@ export default {
     "Replace with the current pose": "החלפה בתנוחה הנוכחית",
     "Move up": "למעלה", "Move down": "למטה", "Delete keyframe": "מחיקת התנוחה",
     "(no joints changed)": "(אף מפרק לא השתנה)",
-    "move": "תנועה", "hold": "החזקה",
+    "move": "תנועה", "hold": "החזקה", "s": "שנ׳",
 
     // ---- Joints ----
     "Drag to move. Double-click a slider to zero it. The small number under each name is the measured angle.":
@@ -177,10 +186,10 @@ export default {
     "Switch to Simulator: walking": "מעבר לסימולטור: הליכה",
     "No walking controller": "אין בקר הליכה",
     "Get ready": "הכנה",
-    "Stand": "עמידה", "Start walking mode": "הפעלת מצב הליכה", "Stop moving": "עצירת התנועה", "Damp (go limp)": "שחרור (רפוי)",
+    "Stand": "עמידה", "Start walking mode": "הפעלת מצב הליכה", "Stop walking mode": "יציאה ממצב הליכה", "Stop moving": "עצירת התנועה", "Damp (go limp)": "שחרור (רפוי)",
     "Get up (from lying)": "קימה (משכיבה)", "Lie down": "שכיבה",
-    "Practice run: Stand → Start walking mode → drive. The simulator holds the robot up, so it can't fall.":
-      "תרגול: עמידה ← הפעלת מצב הליכה ← נסיעה. הסימולטור מחזיק את הרובוט, כך שהוא לא יכול ליפול.",
+    "Practice run: Stand → Start walking mode → drive → Stop walking mode. The simulator holds the robot up, so it can't fall.":
+      "תרגול: עמידה ← הפעלת מצב הליכה ← נסיעה ← יציאה ממצב הליכה. הסימולטור מחזיק את הרובוט, כך שהוא לא יכול ליפול.",
     "Typical start: robot on the gantry → Stand → Start walking mode → lower it to the floor → drive. Keep the remote's emergency stop in reach.":
       "התחלה רגילה: הרובוט על המתקן ← עמידה ← הפעלת מצב הליכה ← הורדה לרצפה ← נסיעה. שמרו את כפתור החירום של השלט בהישג יד.",
     "Drive": "נסיעה",
@@ -329,6 +338,7 @@ export default {
     [/^([\d.]+) MB$/, (n) => `${n} מ"ב`],
     [/^Last (\d+) s$/, (n) => `${n} השניות האחרונות`],
     [/^Run (.+)$/, (g) => `הרצת ${t(g)}`],
+    [/^Editing (.+) \(unsaved changes\)$/, (g) => `עריכת ${g} (יש שינויים שלא נשמרו)`],
     [/^Editing (.+)$/, (g) => `עריכת ${g}`],
     [/^Saved "(.+)"$/, (g) => `נשמר: "${g}"`],
     [/^No gesture matches “(.+)”\.$/, (f) => `אין מחווה שמתאימה ל"${f}".`],
@@ -359,6 +369,8 @@ export default {
     [/^✓ (.+)$/, (g) => `✓ ${t(g)}`],
     [/^■ (.+) stopped$/, (g) => `■ ${t(g)} נעצר`],
     [/^✗ (.+?): (.+)$/, (g, e) => `✗ ${t(g)}: ${t(e)}`],
+    [/^The robot is “(.+)”\. Its own moves need it standing: use Stand or Get up in the Walk tab\.$/,
+      (st) => `הרובוט במצב „${t(st)}”. התנועות שלו דורשות שיעמוד: השתמשו ב„עמידה” או „קימה” בלשונית ההליכה.`],
     [/^Robot move: (.+)$/, (m) => `תנועת רובוט: ${t(m.replace(/^\w/, (c) => c.toUpperCase()))}`],
     [/^(.+): skipped the (.+)\. The walking controller moves those\.$/, (g, j) =>
       `${t(g)}: דולג על ${j.split(", ").map(joint).join(", ")}. בקר ההליכה מזיז אותם.`],
