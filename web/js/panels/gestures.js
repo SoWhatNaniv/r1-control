@@ -1,6 +1,6 @@
 // One key per gesture, grouped by category, generated from the server's registry.
 // Python gestures come from gestures/*.py, recorded ones from gestures/keyframes/*.json.
-import { h } from "../ui.js";
+import { h, infobox, jointsBlocked } from "../ui.js";
 
 export default {
   id: "gestures", title: "Gestures", slot: "side",
@@ -9,8 +9,7 @@ export default {
     const { api } = ctx;
     const list = h("div");
     const errors = h("div");
-    const notice = h("div.warnbox", { hidden: true, style: { marginBottom: "12px" } },
-      "Gestures are off while Unitree's walking controller is in charge. Use the Walk tab.");
+    const notice = infobox();
     let gestures = [];
     let filter = "";
     const tiles = [];                 // [{g, el, runBtn}] for in-place state updates
@@ -62,7 +61,8 @@ export default {
     // Cheap: runs on every status change, touches only classes and the disabled flag
     const update = () => {
       const s = api.status || api.info.status;
-      notice.hidden = !!s.joint_control;
+      const [why, fix] = jointsBlocked(api, s);
+      notice.set(s.joint_control ? (s.walking ? "Arm control is on: gestures play on the arms, waist turn and head; the legs keep walking." : "") : why, fix);
       for (const { g, el, runBtn } of tiles) {
         const running = s.busy_id ? s.busy_id === g.id : false;
         const disabled = !s.joint_control || (!!s.busy && !running);

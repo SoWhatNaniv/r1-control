@@ -35,6 +35,7 @@ export async function createViewer(container, msgEl) {
   const key = new THREE.DirectionalLight(0xffffff, 2.4);
   key.position.set(2, -1.4, 3.6);
   key.castShadow = true;
+  scene.add(key.target);
   key.shadow.mapSize.set(1024, 1024);
   key.shadow.radius = 4;
   Object.assign(key.shadow.camera, { left: -1.2, right: 1.2, top: 1.2, bottom: -1.2, near: 1, far: 8 });
@@ -141,6 +142,8 @@ export async function createViewer(container, msgEl) {
       parts[i].quaternion.set(p[o + 4], p[o + 5], p[o + 6], p[o + 3]);   // MuJoCo is (w,x,y,z)
     }
     pelvis.set(p[0], p[1], Math.max(0.15, p[2] - 0.02));
+    key.position.set(p[0] + 2, p[1] - 1.4, 3.6);   // the shadow box (±1.2 m) travels with the robot
+    key.target.position.set(p[0], p[1], 0);
     requestRender();
   });
 

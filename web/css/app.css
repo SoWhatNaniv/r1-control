@@ -72,8 +72,8 @@ code, kbd { font-family: var(--font); }
 .viewer-msg { position: absolute; inset: 0; display: grid; place-items: center; color: #9aa3b8; pointer-events: none; }
 #slot-bottom { background: var(--surface); border-radius: 14px; border: 1px solid var(--line); }
 #sidebar { display: flex; flex-direction: column; min-height: 0; background: var(--surface); border-radius: 14px; border: 1px solid var(--line); }
-#tabs { display: flex; gap: 2px; padding: 6px 8px 0; overflow-x: auto; border-bottom: 1px solid var(--line); scrollbar-width: none; }
-#tabs button { flex: 1 0 auto; background: none; border: 0; padding: 10px 10px 9px; color: var(--muted); font-weight: 500;
+#tabs { display: flex; flex-wrap: wrap; gap: 2px; padding: 6px 8px 0; border-bottom: 1px solid var(--line); }  /* wraps: every tab stays visible */
+#tabs button { flex: 0 0 auto; background: none; border: 0; padding: 10px 10px 9px; color: var(--muted); font-weight: 500;
   cursor: pointer; border-bottom: 2px solid transparent; margin-bottom: -1px; }
 #tabs button:hover { color: var(--ink); }
 #tabs button.active { color: var(--ink); border-bottom-color: var(--accent); }
@@ -119,6 +119,10 @@ code, kbd { font-family: var(--font); }
 .btn.danger { color: var(--stop); border-color: #e9b4b0; }
 .btn.danger:hover:not(:disabled) { border-color: var(--stop); background: #fdf1f0; }
 .btn.small { min-height: 28px; padding: 3px 9px; font-size: 13px; }
+.btn.ghost { border-color: transparent; background: transparent; color: var(--muted); }
+.btn.ghost:hover:not(:disabled) { color: var(--stop); background: transparent; border-color: transparent; }
+.btn.swatch .dot { width: 14px; height: 14px; border-radius: 50%; border: 1px solid var(--line-strong); }
+.row.sound + .row.sound { margin-top: 4px; }
 
 input[type=text], input[type=number], input:not([type]), select {
   min-height: 36px; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--line-strong); background: #fff; min-width: 0; }
@@ -141,6 +145,19 @@ input[type=range]:disabled { cursor: not-allowed; opacity: .4; }
   border: 1px solid #ecd27a; overflow: hidden; }
 .warnbox::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 7px;
   background: repeating-linear-gradient(-45deg, var(--ink) 0 5px, var(--safety) 5px 10px); }   /* hazard stripe */
+/* Mode notices ("this needs arm control"): informational, so indigo, not the hazard stripe */
+.infobox { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; padding: 10px 12px; border-radius: 8px;
+  background: var(--accent-soft); border: 1px solid #c9cdf5; color: var(--ink); font-size: 14px; margin-bottom: 10px; }
+.infobox > span { flex: 1 1 220px; }
+.infobox[hidden] { display: none; }
+/* Connection choices: each option explains itself */
+.choice { display: grid; grid-template-columns: auto 1fr; gap: 0 10px; align-items: start; padding: 9px 10px; margin: 0 -10px;
+  border-radius: 8px; cursor: pointer; }
+.choice:hover { background: var(--sunk); }
+.choice input { width: 17px; height: 17px; accent-color: var(--accent); margin: 3px 0 0; }
+.choice b { font-weight: 500; }
+.choice small { grid-column: 2; color: var(--muted); font-size: 13px; line-height: 1.35; }
+.choice.current b::after { content: " · connected"; color: var(--ok); font-weight: 500; font-size: 13px; }
 kbd { display: inline-block; min-width: 22px; padding: 0 6px; border-radius: 5px; background: var(--sunk); border: 1px solid var(--line-strong);
   border-bottom-width: 2px; font-size: 13px; line-height: 20px; text-align: center; font-weight: 500; }
 code { background: var(--sunk); padding: 1px 5px; border-radius: 4px; font-size: 14px; }

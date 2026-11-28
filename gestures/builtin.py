@@ -55,7 +55,7 @@ def lean(robot, motion, angle_deg=20):
 
 @gesture(label="Nod", category="Body")
 def nod(robot, motion):
-    """Head only moves on the real robot (the sim model has no head joints)."""
+    """Nod the head yes."""
     motion.nod()
 
 

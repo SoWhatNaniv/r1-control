@@ -6,11 +6,21 @@ Speeds are clipped to conservative limits. Raise them once you trust the setup.
 """
 from __future__ import annotations
 
+import json
 import threading
+import time
 
 from r1.dds import init_dds
 
 MAX_VX, MAX_VY, MAX_WZ = 0.5, 0.3, 1.0   # m/s, m/s, rad/s
+
+# Controller states (SetFsmId / GetFsmId), from unitree_sdk2/include/unitree/robot/r1/loco/r1_loco_client.hpp
+FSM_NAMES = {0: "Motors off", 1: "Limp (damping)", 4: "Standing", 701: "Getting up",
+             702: "Lying down", 811: "Ready to walk"}
+
+# Only in the C++ SDK so far (r1_loco_api.hpp); the Python client doesn't register them
+API_GET_FSM_MODE = 7002
+API_SET_SPEED_MODE = 7107
 
 # unitree_sdk2py/rpc/internal.py
 RPC_ERRORS = {
@@ -33,6 +43,8 @@ class Loco:
         self._c = LocoClient()
         self._c.SetTimeout(3.0)          # each call waits for the robot's reply at most this long
         self._c.Init()
+        self._c._RegistApi(API_GET_FSM_MODE, 0)
+        self._c._RegistApi(API_SET_SPEED_MODE, 0)
         self._lock = threading.Lock()    # one call at a time: the web app sends from several threads
 
     # Each move lasts 1 s on the robot, so a stream of calls keeps it walking and
@@ -53,12 +65,30 @@ class Loco:
     def damp(self) -> None: self._call(self._c.SetFsmId, 1)
     def stance(self) -> None: self._call(self._c.SetFsmId, 4)
     def start(self) -> None: self._call(self._c.SetFsmId, 811)
-    def stand_up(self) -> None: self._call(self._c.SetFsmId, 701)
+    def stand_up(self) -> None:
+        # As GetUp() in Unitree's C++ client: stand (4), give it 3 s, then the get-up move (701)
+        self._call(self._c.SetFsmId, 4)
+        time.sleep(3)
+        self._call(self._c.SetFsmId, 701)
     def lie_down(self) -> None: self._call(self._c.SetFsmId, 702)
     def wave_hand(self) -> None: self._call(self._c.SetTaskId, 0)
     def shake_hand(self) -> None:
-        self._shake = not getattr(self, "_shake", False)   # alternates: offer the hand, then withdraw it
-        self._call(self._c.SetTaskId, 3 if self._shake else 2)
+        # Alternates, starting with "offer the hand" (2), then "withdraw it" (3), as Unitree's clients do
+        self._hand_out = not getattr(self, "_hand_out", False)
+        self._call(self._c.SetTaskId, 2 if self._hand_out else 3)
+
+    def set_speed_mode(self, mode: int) -> None:
+        """Unitree's speed setting. The values aren't documented; 0 is the default."""
+        self._call(lambda: self._c._Call(API_SET_SPEED_MODE, json.dumps({"data": int(mode)}))[0])
+
+    def fsm(self) -> int | None:
+        """The controller's current state (see FSM_NAMES), None when it doesn't answer."""
+        with self._lock:   # the R1 Python client registers this API but has no method for it
+            code, data = self._c._Call(7001, "{}")
+        try:
+            return int(json.loads(data)["data"]) if code == 0 else None
+        except (TypeError, ValueError, KeyError):
+            return None
 
     def controller_mode(self) -> str | None:
         """Name of Unitree's active controller mode, "" when none (released by joint control),

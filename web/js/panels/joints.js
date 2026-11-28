@@ -1,5 +1,5 @@
 // One slider per motor, grouped by body part. Sliders follow the robot until you drag one.
-import { h, deg, rad, fmtDeg, throttle } from "../ui.js";
+import { h, deg, rad, fmtDeg, throttle, infobox, jointsBlocked } from "../ui.js";
 
 export default {
   id: "joints", title: "Joints", slot: "side",
@@ -20,7 +20,7 @@ export default {
       if (!groups.has(j.group)) groups.set(j.group, []);
       groups.get(j.group).push(j);
     }
-    const notice = h("div.warnbox", { hidden: true, style: { marginBottom: "8px" } });
+    const notice = infobox();
 
     for (const [group, joints] of groups) {
       const det = h("details.group", { open: group.includes("arm") || group === "Waist" }, h("summary", {}, group));
@@ -49,11 +49,10 @@ export default {
     el.append(h("p.note", {}, "Drag to move. Double-click a slider to zero it. The small number under each name is the measured angle."));
 
     const setEnabled = (s) => {
-      const off = !s?.joint_control ? "Joint control is off while Unitree's walking controller is in charge."
-        : s.busy ? `"${s.busy}" is running. Press STOP to take over.` : "";
-      notice.hidden = !off;
-      notice.textContent = off;
-      for (const { slider } of rows.values()) slider.disabled = !!off;
+      const [off, fix] = jointsBlocked(api, s);
+      notice.set(off || (s.upper_body ? "Walking: the legs belong to the walking controller, so their sliders are locked." : ""), fix);
+      const upper = s?.upper_body ? new Set(s.upper_body) : null;   // walking: the controller keeps the rest
+      for (const [name, { slider }] of rows) slider.disabled = !!off || (upper && !upper.has(name));
     };
     api.on("status", setEnabled);
     setEnabled(api.info.status);

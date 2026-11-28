@@ -4,6 +4,8 @@ Robot interface and backends.
     make_robot("mujoco")  official R1 model in the MuJoCo physics simulator, with a 3D window
     make_robot("sim")     lightweight headless simulator (no physics, used by fast unit tests)
     make_robot("real")    the physical robot over Ethernet via unitree_sdk2_python
+    ArmSdkRobot           the physical robot while Unitree's controller walks it: our code
+                          drives only the arms, waist yaw and head (the "arm SDK")
 
 All three share the same API, so code written against the simulator runs on the robot.
 """
@@ -18,7 +20,8 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from typing import Callable
 
-from r1.joints import ALL_JOINTS, JOINT_SPECS, NUM_MOTOR_SLOTS, JointId, clamp_joint, default_pose
+from r1.joints import (ALL_JOINTS, ARM_SDK_GAINS, ARM_SDK_JOINTS, JOINT_SPECS, NUM_MOTOR_SLOTS, JointId,
+                       clamp_joint, default_pose)
 from r1.state import IMUData, JointCommand, RobotCommand, RobotState
 
 
@@ -103,9 +106,14 @@ class Robot(ABC):
         if self._cancel.wait(seconds):
             raise MotionCancelled()
 
+    def controllable_joints(self) -> tuple[JointId, ...]:
+        """Joints this backend drives. Fewer than all while a walking controller has the legs."""
+        return ALL_JOINTS
+
     def hold_current_pose(self) -> None:
         """Freeze every target at the measured position (what STOP does after cancelling)."""
-        self.set_joints(self.get_state().positions())
+        joints = self.get_state().joints
+        self.set_joints({j: joints[j].position for j in self.controllable_joints()})
 
     @abstractmethod
     def connect(self) -> None: ...
@@ -163,7 +171,8 @@ class Robot(ABC):
                 raise MotionCancelled()
 
     def home(self, duration: float = 2.0) -> None:
-        self.move_to_pose(default_pose(), duration=duration)
+        pose = default_pose()
+        self.move_to_pose({j: pose[j] for j in self.controllable_joints()}, duration=duration)
 
     def __enter__(self) -> "Robot":
         self.connect()
@@ -171,6 +180,69 @@ class Robot(ABC):
 
     def __exit__(self, *_) -> None:
         self.disconnect()
+
+
+class UpperBodyControl:
+    """
+    For backends where a walking controller keeps the legs (Unitree's on the robot, a stand-in in
+    the simulator) and our code may only drive ARM_SDK_JOINTS. Our targets are blended in with a
+    weight: 0 = the controller moves the arms, 1 = our targets do. engage() ramps it up over
+    RAMP_S seconds and release() back down, so nothing jumps either way.
+    """
+    RAMP_S = 1.0
+
+    def _init_upper_body(self) -> None:
+        self._weight = 0.0
+        self._weight_goal = 0.0
+        self.skipped: set[JointId] = set()   # joints a command asked for that only the controller moves
+
+    @property
+    def engaged(self) -> bool:
+        return self._weight_goal > 0
+
+    @property
+    def arm_weight(self) -> float:
+        return self._weight
+
+    def engage(self) -> None:
+        """Take over the upper body, starting from the pose it is in right now."""
+        if self.engaged:
+            return
+        state = self.get_state()
+        with self._targets_lock:
+            self._targets.clear()
+            self._limited.clear()
+        self._weight_goal = 1.0
+        self.send_command(RobotCommand({j: JointCommand(state.joints[j].position) for j in ARM_SDK_JOINTS}))
+        self._start_upper_body()
+
+    def release(self, wait: bool = True) -> None:
+        """Hand the upper body back to the walking controller."""
+        self._weight_goal = 0.0
+        deadline = time.monotonic() + self.RAMP_S + 1.0
+        while wait and self._weight > 0 and time.monotonic() < deadline:
+            time.sleep(0.02)
+
+    def _start_upper_body(self) -> None:
+        """Backend hook: begin sending (the control loop may not be running yet)."""
+
+    def _ramp_weight(self, dt: float) -> float:
+        step = dt / self.RAMP_S
+        self._weight += max(-step, min(step, self._weight_goal - self._weight))
+        return self._weight
+
+    def _upper_body_command(self, cmd: RobotCommand) -> RobotCommand:
+        if not self.engaged:
+            raise RuntimeError("Arm control is off. Turn it on in the Walk tab first.")
+        out = RobotCommand()
+        for jid, jc in cmd.joints.items():
+            if jid not in ARM_SDK_GAINS:
+                self.skipped.add(jid)
+                continue
+            kp, kd = ARM_SDK_GAINS[jid]
+            out.joints[jid] = JointCommand(jc.position, jc.velocity, jc.torque,
+                                           kp if jc.kp is None else jc.kp, kd if jc.kd is None else jc.kd)
+        return out
 
 
 class SimRobot(Robot):
@@ -409,6 +481,67 @@ class RealRobot(Robot):
             mc.q, mc.dq, mc.tau, mc.kp, mc.kd = t.position, t.velocity, t.torque, t.kp, t.kd
         cmd.crc = self._crc.Crc(cmd)
         self._pub.Write(cmd)
+
+
+class ArmSdkRobot(UpperBodyControl, RealRobot):
+    """
+    Physical R1 while Unitree's walking controller is in charge. It keeps the legs balancing and
+    walking; we drive the arms, waist yaw and head through the arm SDK (rt/arm_sdk), following
+    unitree_sdk2/example/r1/high_level/r1_arm_sdk_dds_example.cpp. The blend weight travels in
+    the message's mode_pr field (0-100) on the R1, not in a spare motor slot as on the G1.
+
+    Listening only until engage(). After release() Unitree has the arms back.
+    """
+
+    CONTROL_DT = 0.01   # Unitree's example publishes at 100 Hz
+
+    def __init__(self, interface: str = "eth0", safety: bool = True) -> None:
+        RealRobot.__init__(self, interface, confirm=False, control=False, release_mode=False, safety=safety)
+        self._init_upper_body()
+        self._pub = None
+
+    def send_command(self, cmd: RobotCommand) -> None:
+        Robot.send_command(self, self._upper_body_command(cmd))
+
+    def controllable_joints(self) -> tuple[JointId, ...]:
+        return ARM_SDK_JOINTS
+
+    def _start_upper_body(self) -> None:
+        if self._pub is None:
+            from unitree_sdk2py.core.channel import ChannelPublisher
+            from unitree_sdk2py.idl.default import unitree_hg_msg_dds__LowCmd_
+            from unitree_sdk2py.idl.unitree_hg.msg.dds_ import LowCmd_
+            from unitree_sdk2py.utils.crc import CRC
+            self._crc = CRC()
+            self._low_cmd = unitree_hg_msg_dds__LowCmd_()
+            self._pub = ChannelPublisher("rt/arm_sdk", LowCmd_)
+            self._pub.Init()
+        if not self._running:
+            if self._thread:
+                self._thread.join(timeout=1.0)
+            self._running = True
+            self._thread = threading.Thread(target=self._control_loop, daemon=True)
+            self._thread.start()
+
+    def _send_once(self) -> None:
+        weight = self._ramp_weight(self.CONTROL_DT)
+        targets = self._apply_safety(self.targets(), lambda j: self._state.joints[j].position, self.CONTROL_DT)
+        cmd = self._low_cmd
+        cmd.mode_pr = round(weight * 100)
+        for jid, t in targets.items():
+            mc = cmd.motor_cmd[jid]
+            mc.q, mc.dq, mc.tau, mc.kp, mc.kd = t.position, t.velocity, t.torque, t.kp, t.kd
+        cmd.crc = self._crc.Crc(cmd)
+        self._pub.Write(cmd)
+        if weight == 0 and not self.engaged:
+            self._running = False   # handed back: Unitree's controller has the arms again
+
+    def _disconnect_control(self) -> None:
+        if self._running:
+            self.release(wait=True)
+        if self._thread:
+            self._thread.join(timeout=1.0)
+        self._running = False
 
 
 assert max(ALL_JOINTS) < NUM_MOTOR_SLOTS

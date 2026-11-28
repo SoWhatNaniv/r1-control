@@ -13,3 +13,6 @@ __pycache__/
 
 # Personal Claude Code permissions
 .claude/settings.local.json
+
+# Half-finished sound uploads
+sounds/*.upload

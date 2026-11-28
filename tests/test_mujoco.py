@@ -15,7 +15,7 @@ def test_holds_zero_pose_under_gravity(mj_robot):
 
 @pytest.mark.parametrize("jid,target", [
     (JointId.R_SHOULDER_ROLL, -1.2), (JointId.L_SHOULDER_PITCH, -1.5), (JointId.R_ELBOW, 1.2),
-    (JointId.WAIST_YAW, 0.6), (JointId.L_KNEE, 1.0),
+    (JointId.WAIST_YAW, 0.6), (JointId.L_KNEE, 1.0), (JointId.HEAD_PITCH, 0.5), (JointId.HEAD_YAW, -1.5),
 ], ids=lambda v: getattr(v, "name", str(v)))
 def test_pd_tracks_target(mj_robot, jid, target):
     mj_robot.set_joint(jid, target)

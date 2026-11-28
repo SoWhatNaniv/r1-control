@@ -12,9 +12,11 @@ import editor from "./panels/editor.js";
 import joints from "./panels/joints.js";
 import teleop from "./panels/teleop.js";
 import walk from "./panels/walk.js";
+import moves from "./panels/moves.js";
+import voice from "./panels/voice.js";
 import charts from "./panels/charts.js";
 
-const PANELS = [robot, gestures, editor, joints, teleop, walk, charts];
+const PANELS = [robot, gestures, editor, joints, teleop, walk, moves, voice, charts];
 
 const $ = (id) => document.getElementById(id);
 
@@ -94,11 +96,11 @@ function wireTopBar() {
       : "Give the motors a break soon.\n") + shown.map((m) => `${m.label}: ${m.temp}°C`).join("\n");
   });
   api.on("telemetry", (t) => {
-    const up = t.status.backend === "sim" || !!t.connected, err = t.status.robot_error || null;
+    const up = t.status.simulated || !!t.connected, err = t.status.robot_error || null;
     if (up !== robotUp || err !== robotError) { robotUp = up; robotError = err; showConn(); }
   });
   api.on("status", (s) => {
-    $("backend-label").textContent = s.backend_label;
+    $("backend-label").textContent = s.backend_label + (s.arm_control ? " · arm control on" : "");
     $("backend-label").hidden = !s.backend_label;
     $("safe").hidden = !(s.joint_control && s.safety?.enabled);
     $("safe").textContent = `Safety mode ${Math.round(s.safety?.max_speed_deg ?? 0)}°/s`;

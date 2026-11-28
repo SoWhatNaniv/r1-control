@@ -7,7 +7,14 @@
 //   api.latest                      most recent telemetry frame
 
 const listeners = new Map();
-let ws = null, retry = 500;
+let ws = null, retry = 500, logSeq = 0, boot = null;
+const emitLogs = (logs, extra) => {
+  for (const l of logs) {
+    if (l.seq <= logSeq) continue;   // already shown (history and live frames overlap on connect)
+    logSeq = l.seq;
+    api.emit("log", extra ? { ...l, ...extra } : l);
+  }
+};
 
 export const api = {
   latest: null,
@@ -49,11 +56,12 @@ export const api = {
       if (msg.type === "telemetry") {
         api.latest = msg;
         setStatus(msg.status);
-        for (const l of msg.logs) api.emit("log", l);
+        emitLogs(msg.logs);
         api.emit("telemetry", msg);
       } else if (msg.type === "hello") {
         setStatus(msg.status);
-        for (const l of msg.logs) api.emit("log", l);
+        if (msg.boot !== boot) { boot = msg.boot; logSeq = 0; }   // server restarted: numbering began again
+        emitLogs(msg.logs, { replay: true });   // history: shown, not acted on
       } else if (msg.type === "error") {
         api.emit("error", msg.message);
       }

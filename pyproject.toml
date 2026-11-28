@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "r1-control"
-version = "0.3.0"
+version = "0.4.0"
 description = "Unitree R1 control ecosystem: MuJoCo simulator + real-robot SDK wrapper"
 requires-python = ">=3.10"
 dependencies = [

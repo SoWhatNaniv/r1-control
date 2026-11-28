@@ -3,9 +3,13 @@ RobotSession: the one place that owns the robot. Every browser talks to it.
 
 Backends:
   sim        official R1 model in MuJoCo (headless, the browser draws it)
+  sim_walk   the same, with a stand-in for Unitree's walking controller (simulator/pretend.py)
   real       physical robot, low-level joint control (Unitree's balance controller is OFF)
-  real_walk  physical robot under Unitree's walking controller; we only read its state
-             and send walking/high-level commands through LocoClient
+  real_walk  physical robot under Unitree's walking controller: walking and the robot's own
+             moves through its services, and with "arm control" on our arms/waist/head
+             motions through the arm SDK while it keeps the legs
+
+The two walking backends behave the same, so everything can be rehearsed in the simulator.
 
 One motion runs at a time. stop() cancels it and freezes every joint where it is.
 """
@@ -13,20 +17,28 @@ from __future__ import annotations
 
 import collections
 import math
+import re
 import threading
 import time
 import traceback
+from pathlib import Path
 from typing import Callable
 
 from r1.gestures import GestureRegistry, run_keyframes
-from r1.joints import JOINT_SPECS, JointId, clamp_joint
-from r1.robot import MotionCancelled, RealRobot, Robot
+from r1.joints import ARM_SDK_JOINTS, JOINT_SPECS, JointId, clamp_joint
+from r1.loco import FSM_NAMES
+from r1.robot import ArmSdkRobot, MotionCancelled, RealRobot, Robot
 
 BACKENDS = {
     "sim": "Simulator",
+    "sim_walk": "Simulator: walking",
     "real": "Real robot: joint control",
     "real_walk": "Real robot: walking",
 }
+JOINT_BACKENDS = ("sim", "real")      # we drive every motor
+WALK_BACKENDS = ("sim_walk", "real_walk")   # a walking controller drives the legs
+SIM_BACKENDS = ("sim", "sim_walk")
+SOUNDS = Path(__file__).resolve().parent.parent / "sounds"
 
 # Motor temperature limits (°C). Cautious guesses until Unitree gives the R1's real ones.
 WARM_C = 65.0   # warn: give it a break soon
@@ -38,6 +50,13 @@ class SessionError(Exception):
     """Something the user did that we refuse, with a message to show in the UI."""
 
 
+def sound_file(name: str) -> Path:
+    """The WAV file `name` in SOUNDS, refusing anything that could point elsewhere."""
+    if not re.fullmatch(r"[\w\- ().]{1,80}\.wav", name or "", re.ASCII) or name.startswith("."):
+        raise SessionError(f"'{name}' isn't a valid sound name (letters, digits, spaces, - _ . and .wav)")
+    return SOUNDS / name
+
+
 class RobotSession:
     def __init__(self, registry: GestureRegistry, desktop_viewer: bool = False, fake_robot: bool = False) -> None:
         self.registry = registry
@@ -47,6 +66,15 @@ class RobotSession:
         self._lock = threading.RLock()
         self.robot: Robot | None = None
         self.loco = None
+        self.arms = None    # the robot's own arm moves (ArmActions / SimArmActions), walking backends
+        self._audio = None  # r1.audio.Audio, created on first use on the real robot
+        self.fsm: int | None = None   # walking controller state, polled
+        self.led: list[int] | None = None
+        self.volume: int | None = None
+        self.speed_mode: int | None = None
+        self.busy_kind: str | None = None   # "motion" or "arm_action"
+        self._sound_thread: threading.Thread | None = None
+        self._browser_sound = False
         self.backend = ""
         self.interface = "eth0"
         self.fixed_base = True
@@ -63,14 +91,16 @@ class RobotSession:
         self._loco_err_at = 0.0
         self._heat_seen: dict[str, str] = {}   # joint → "warm"/"hot" already logged
         threading.Thread(target=self._loco_sender, daemon=True, name="loco-sender").start()
+        threading.Thread(target=self._fsm_poller, daemon=True, name="fsm-poller").start()
         self.switch_backend("sim")
 
     # ---- Logging (shown in the UI) ----
 
-    def log(self, msg: str, level: str = "info") -> None:
+    def log(self, msg: str, level: str = "info", **extra) -> None:
+        """extra: browser instructions riding on the entry (say=text, sound=name, sound_stop=True)."""
         with self._log_lock:
             self._log_seq += 1
-            self._logs.append({"seq": self._log_seq, "t": time.time(), "level": level, "msg": msg})
+            self._logs.append({"seq": self._log_seq, "t": time.time(), "level": level, "msg": msg, **extra})
 
     def logs_since(self, seq: int) -> list[dict]:
         with self._log_lock:
@@ -89,33 +119,48 @@ class RobotSession:
             self._shutdown()
             if fixed_base is not None:
                 self.fixed_base = fixed_base
+            robot = None
             try:
-                if kind == "sim":
+                if kind in SIM_BACKENDS:
                     from simulator.mujoco_robot import MujocoRobot
-                    robot = MujocoRobot(viewer=self._desktop_viewer, fixed_base=self.fixed_base)
+                    robot = MujocoRobot(viewer=self._desktop_viewer, fixed_base=self.fixed_base,
+                                        walking=kind == "sim_walk")
                 elif kind == "real":
                     robot = RealRobot(interface, confirm=False, control=True, release_mode=not self._fake_robot)
-                    if not self.safety["enabled"]:
-                        self.safety["enabled"] = True   # every new hardware connection starts safe
-                        self.log("Safety mode switched ON for the real robot", "warn")
                 else:
-                    from r1.loco import Loco
-                    robot = RealRobot(interface, confirm=False, control=False)
+                    robot = ArmSdkRobot(interface)
+                if kind not in SIM_BACKENDS and not self.safety["enabled"]:
+                    self.safety["enabled"] = True   # every new hardware connection starts safe
+                    self.log("Safety mode switched ON for the real robot", "warn")
                 robot.set_safety(**self.safety)
                 robot.connect()
-                if kind == "real_walk":
+                if kind == "sim_walk":
+                    from simulator.pretend import SimArmActions, SimLoco
+                    self.arms = SimArmActions(robot)
+                    self.loco = SimLoco(robot, self.arms)
+                elif kind == "real_walk":
+                    from r1.arm_actions import ArmActions
+                    from r1.loco import Loco
                     self.loco = Loco(interface)
+                    self.arms = ArmActions(interface)
                     if not self._fake_robot:
                         self._check_walking_controller()
             except Exception as e:
                 self.log(f"Could not start {BACKENDS[kind]}: {e}", "error")
+                if robot is not None:   # connected, but a later step failed: don't leave it listening
+                    try:
+                        robot.disconnect()
+                    except Exception:
+                        pass
+                self.loco = self.arms = None
                 if kind != "sim":
                     self.log("Falling back to the simulator", "warn")
                     return self.switch_backend("sim")
                 raise
             self.robot, self.backend, self.interface = robot, kind, interface
             self._heat_seen = {}
-            self.log(f"Backend: {BACKENDS[kind]}" + (f" on {interface}" if kind != "sim" else ""))
+            self.fsm = self.loco.fsm() if kind == "sim_walk" else None
+            self.log(f"Backend: {BACKENDS[kind]}" + (f" on {interface}" if kind not in SIM_BACKENDS else ""))
 
     def _check_walking_controller(self) -> None:
         # Joint control releases Unitree's controller and nothing turns it back on by itself
@@ -136,7 +181,7 @@ class RobotSession:
                 self.robot.disconnect()
             except Exception as e:
                 self.log(f"Disconnect error: {e}", "warn")
-        self.robot, self.loco = None, None
+        self.robot, self.loco, self.arms, self.fsm, self.speed_mode = None, None, None, None, None
 
     def close(self) -> None:
         self.stop()   # outside the lock: the motion thread needs it to finish
@@ -144,11 +189,12 @@ class RobotSession:
             self._shutdown()
 
     def set_fixed_base(self, value: bool) -> None:
-        self._require("sim", "Pinning only applies to the simulator")
+        self._require("sim", "Pinning only applies to the simulator (the walking one is always held up)")
         self.switch_backend("sim", fixed_base=value)
 
     def reset_sim(self) -> None:
-        self._require("sim", "Reset only applies to the simulator")
+        if self.backend not in SIM_BACKENDS:
+            raise SessionError("Reset only applies to the simulator")
         self.stop()
         self.robot.reset()
         self.log("Simulator reset")
@@ -169,9 +215,11 @@ class RobotSession:
         clean = validate_keyframes({"keyframes": keyframes, "return_home": return_home})
         self._start_motion(label, lambda robot: run_keyframes(robot, clean["keyframes"], clean["return_home"]))
 
-    def _start_motion(self, label: str, fn: Callable[[Robot], None], gid: str | None = None) -> None:
+    def _start_motion(self, label: str, fn: Callable[[Robot], None], gid: str | None = None,
+                      kind: str = "motion") -> None:
         with self._lock:
-            self._require_joint_control()
+            if kind == "motion":
+                self._require_joint_control()
             if self.busy:
                 raise SessionError(f"'{self.busy}' is running. Press STOP first.")
             robot = self.robot
@@ -180,8 +228,12 @@ class RobotSession:
                 raise SessionError(f"The {hot[0]['label']} motor is {hot[0]['temp']}°C. "
                                    "Let it cool down before starting a motion.")
             robot.clear_cancel()
+            skipped = getattr(robot, "skipped", None)
+            if skipped is not None:
+                skipped.clear()
             self.busy = label
             self.busy_id = gid
+            self.busy_kind = kind
 
         def runner():
             try:
@@ -189,36 +241,63 @@ class RobotSession:
                 self.log(f"✓ {label}")
             except MotionCancelled:
                 self.log(f"■ {label} stopped", "warn")
+            except RuntimeError as e:   # the robot (or its stand-in) refused: the message says why
+                self.log(f"✗ {label}: {e}", "error")
             except Exception as e:
                 self.log(f"✗ {label}: {type(e).__name__}: {e}", "error")
                 traceback.print_exc()
             finally:
+                if skipped:
+                    names = ", ".join(name_label(j.name) for j in sorted(skipped))
+                    self.log(f"{label}: skipped the {names}. The walking controller moves those.", "warn")
                 with self._lock:
                     self.busy = None
                     self.busy_id = None
+                    self.busy_kind = None
 
         self.log(f"▶ {label}")
         self._motion_thread = threading.Thread(target=runner, daemon=True)
         self._motion_thread.start()
 
     def stop(self) -> None:
-        """Emergency stop: cancel the running motion, then hold every joint where it is."""
-        with self._lock:
-            robot, thread = self.robot, self._motion_thread
+        """Emergency stop: cancel the running motion, hold every joint we drive where it is,
+        stop walking and any sound."""
+        robot = self._cancel_motion()
         if robot is None:
             return
-        robot.cancel_motion()
-        if thread and thread.is_alive():
-            thread.join(timeout=2.0)
-        robot.clear_cancel()
-        if self.backend in ("sim", "real"):
+        if self.backend in JOINT_BACKENDS or getattr(robot, "engaged", False):
             robot.hold_current_pose()
+        self.stop_sound(quiet=True)
         self._loco_cmd = None   # a move still waiting to be sent must not undo the stop
         if self.loco is not None:
             try:
                 self.loco.stop()
             except Exception as e:
                 self.log(f"Loco stop failed: {e}", "error")
+
+    def _cancel_motion(self) -> Robot | None:
+        """End the running gesture or robot move (if any) and wait for it. Returns the robot."""
+        with self._lock:
+            robot, thread = self.robot, self._motion_thread
+        if robot is None:
+            return None
+        robot.cancel_motion()
+        if self.busy_kind == "arm_action":
+            self._stop_arm_action()
+        if thread and thread.is_alive():
+            thread.join(timeout=2.0)
+        robot.clear_cancel()
+        return robot
+
+    def _stop_arm_action(self) -> None:
+        arms = self.arms
+        try:
+            if hasattr(arms, "cancel"):
+                arms.cancel()            # simulator
+            else:
+                arms.stop_recorded()     # a recorded move stops; a preset finishes on its own
+        except Exception as e:
+            self.log(f"The robot's own move couldn't be stopped: {e}. It finishes by itself.", "warn")
 
     def set_joints(self, joints: dict[str, float]) -> None:
         self._require_joint_control()
@@ -241,7 +320,7 @@ class RobotSession:
 
     def set_safety(self, enabled: bool | None = None, max_speed_deg: float | None = None,
                    gain_scale: float | None = None) -> None:
-        self._require_joint_control()
+        # Also while walking with arm control off: it applies once arm control is turned on
         self.robot.set_safety(enabled, max_speed_deg, gain_scale)
         self.safety = self.robot.safety.to_json()
         s = self.safety
@@ -252,7 +331,7 @@ class RobotSession:
 
     def loco_action(self, action: str) -> None:
         from r1.loco import Loco
-        self._require("real_walk", "Walking needs the real robot's own controller (not in the simulator)")
+        self._require_walking()
         if action not in Loco.ACTIONS:
             raise SessionError(f"Unknown action '{action}'")
         try:
@@ -264,7 +343,7 @@ class RobotSession:
 
     def loco_move(self, vx: float, vy: float, wz: float) -> None:
         """Returns at once; the sender thread delivers the newest command."""
-        self._require("real_walk", "Walking needs the real robot's own controller (not in the simulator)")
+        self._require_walking()
         self._loco_cmd = (float(vx), float(vy), float(wz), time.monotonic())
         self._loco_wake.set()
 
@@ -283,6 +362,164 @@ class RobotSession:
                     self._loco_err_at = time.monotonic()
                     self.log(f"Walking command failed: {e}", "error")
 
+    def set_speed_mode(self, mode: int) -> None:
+        self._require_walking()
+        mode = int(mode)
+        if not 0 <= mode <= 3:
+            raise SessionError("Speed mode is 0 to 3")
+        try:
+            self.loco.set_speed_mode(mode)
+        except RuntimeError as e:
+            raise SessionError(f"Speed mode failed: {e}") from None
+        self.speed_mode = mode
+        self.log(f"Walking: speed mode {mode}")
+
+    def _fsm_poller(self) -> None:
+        while True:
+            time.sleep(2.0)
+            loco = self.loco
+            try:
+                fsm = loco.fsm() if loco is not None else None
+            except Exception:
+                fsm = None
+            if loco is self.loco:   # not switched meanwhile
+                self.fsm = fsm
+
+    # ---- Arm control while walking (arm SDK) ----
+
+    def set_arm_control(self, on: bool) -> None:
+        self._require_walking()
+        robot = self.robot
+        if on:
+            if robot.engaged:
+                return
+            if self.busy:
+                raise SessionError(f"'{self.busy}' is running. Wait for it or press STOP.")
+            robot.engage()
+            self.log("Arm control ON: the arms, waist turn and head follow this app. "
+                     "The walking controller keeps the legs.")
+        else:
+            if not robot.engaged:
+                return
+            self._cancel_motion()   # a gesture on the arms ends; walking carries on
+            robot.release(wait=True)
+            self.log("Arm control OFF: the walking controller has the arms back")
+
+    # ---- The robot's own arm moves (walking backends) ----
+
+    def arm_action_list(self) -> dict:
+        self._require_walking()
+        try:
+            presets, recorded = self.arms.list()
+        except RuntimeError as e:
+            raise SessionError(f"Couldn't get the robot's moves: {e}") from None
+        return {"presets": presets, "recorded": recorded, "simulated": self.backend == "sim_walk"}
+
+    def run_arm_action(self, action_id: int | None = None, name: str | None = None) -> None:
+        self._require_walking()
+        if self.robot.engaged:
+            raise SessionError("Turn arm control off first: the robot's own moves need the arms")
+        arms = self.arms
+        if action_id is not None:
+            aid = int(action_id)
+            self._start_motion(f"Robot move: {name or aid}", lambda robot: arms.run(aid), kind="arm_action")
+        elif name:
+            self._start_motion(f"Robot move: {name}", lambda robot: arms.run_recorded(str(name)), kind="arm_action")
+        else:
+            raise SessionError("Which move?")
+
+    # ---- Voice, sounds and lights (every backend) ----
+
+    def _voice(self):
+        """r1.audio.Audio on the real robot, None in the simulator (the browser speaks instead)."""
+        if self.backend in SIM_BACKENDS:
+            return None
+        if self._audio is None:
+            from r1.audio import Audio
+            try:
+                self._audio = Audio(self.interface)
+            except RuntimeError as e:
+                raise SessionError(f"The robot's voice isn't available: {e}") from None
+        return self._audio
+
+    def say(self, text: str) -> None:
+        text = " ".join(str(text).split())[:300]
+        if not text:
+            raise SessionError("Type something to say")
+        voice = self._voice()
+        if voice is None:
+            self.log(f"🗣 {text}", say=text)
+            return
+        try:
+            voice.say(text)
+        except RuntimeError as e:
+            raise SessionError(f"Speech failed: {e}") from None
+        self.log(f"🗣 Robot says: {text}")
+
+    def set_volume(self, percent: int) -> None:
+        percent = max(0, min(100, int(percent)))
+        voice = self._voice()
+        if voice is not None:
+            try:
+                voice.set_volume(percent)
+            except RuntimeError as e:
+                raise SessionError(f"Volume failed: {e}") from None
+        self.volume = percent
+
+    def set_led(self, r: int, g: int, b: int) -> None:
+        rgb = [max(0, min(255, int(v))) for v in (r, g, b)]
+        voice = self._voice()
+        if voice is not None:
+            try:
+                voice.led(*rgb)
+            except RuntimeError as e:
+                raise SessionError(f"Lights failed: {e}") from None
+        self.led = rgb
+
+    def play_sound(self, name: str) -> None:
+        path = sound_file(name)
+        if not path.is_file():
+            raise SessionError(f"There is no sound called '{name}'")
+        voice = self._voice()
+        if voice is None:
+            self.log(f"♪ {name}", sound=name)
+            self._browser_sound = True   # STOP then tells the browser to stop it too
+            return
+        from r1.audio import load_wav
+        try:
+            pcm = load_wav(path)
+        except (OSError, ValueError, EOFError) as e:
+            raise SessionError(f"Couldn't read {name}: {e}") from None
+        self.stop_sound(quiet=True)
+
+        def play():
+            try:
+                voice.play(pcm)
+            except RuntimeError as e:
+                self.log(f"Sound failed: {e}", "error")
+
+        self.log(f"♪ Robot plays {name}")
+        self._sound_thread = threading.Thread(target=play, daemon=True)
+        self._sound_thread.start()
+
+    def stop_sound(self, quiet: bool = False) -> None:
+        if self.backend in SIM_BACKENDS:
+            if not quiet or self._browser_sound:
+                self.log("♪ Sound stopped", sound_stop=True)
+            self._browser_sound = False
+            return
+        thread = self._sound_thread
+        if thread is None or not thread.is_alive():
+            if quiet:
+                return
+        try:
+            self._voice().stop()
+        except Exception as e:
+            if not quiet:
+                raise SessionError(f"Couldn't stop the sound: {e}") from None
+        if thread is not None:
+            thread.join(timeout=2.0)
+
     # ---- Telemetry ----
 
     def status(self) -> dict:
@@ -290,7 +527,13 @@ class RobotSession:
                 "interface": self.interface, "fixed_base": self.fixed_base, "busy": self.busy, "busy_id": self.busy_id,
                 "safety": self.safety, "fake_robot": self._fake_robot,
                 "robot_error": getattr(self.robot, "loop_error", None),
-                "joint_control": self.backend in ("sim", "real"), "walking": self.backend == "real_walk"}
+                "joint_control": self._joint_control_ok(), "walking": self.backend in WALK_BACKENDS,
+                "simulated": self.backend in SIM_BACKENDS,
+                "arm_control": bool(getattr(self.robot, "engaged", False)) if self.backend in WALK_BACKENDS else None,
+                "upper_body": [j.name for j in ARM_SDK_JOINTS] if self.backend in WALK_BACKENDS else None,
+                "busy_kind": self.busy_kind,
+                "fsm": self.fsm, "fsm_label": FSM_NAMES.get(self.fsm, f"State {self.fsm}") if self.fsm is not None else None,
+                "speed_mode": self.speed_mode, "led": self.led, "volume": self.volume}
 
     def snapshot(self) -> tuple[dict, dict, tuple | None]:
         """(joint table for the UI, raw positions for the 3D mirror, base pose)."""
@@ -333,9 +576,17 @@ class RobotSession:
         if self.backend != backend:
             raise SessionError(msg)
 
+    def _require_walking(self) -> None:
+        if self.backend not in WALK_BACKENDS:
+            raise SessionError("This needs a walking mode: choose 'Simulator: walking' or "
+                               "'Real robot: walking' in the Robot tab")
+
+    def _joint_control_ok(self) -> bool:
+        return self.backend in JOINT_BACKENDS or bool(getattr(self.robot, "engaged", False))
+
     def _require_joint_control(self) -> None:
-        if self.backend not in ("sim", "real"):
-            raise SessionError("Joint control is off while Unitree's walking controller is in charge")
+        if not self._joint_control_ok():
+            raise SessionError("The walking controller has the arms. Turn arm control on (Walk tab) to move them.")
 
 
 def name_label(name: str) -> str:

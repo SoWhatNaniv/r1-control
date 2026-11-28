@@ -1,6 +1,6 @@
 // Keyboard and gamepad teleoperation. Hold keys / push sticks to move joints at a set speed.
 // In walking mode the gamepad sticks drive the robot instead (see walk.js for the on-screen pad).
-import { h, rad } from "../ui.js";
+import { h, rad, infobox, jointsBlocked } from "../ui.js";
 
 // key → [joint, direction]. Edit freely.
 const KEYS = {
@@ -12,6 +12,8 @@ const KEYS = {
   i: ["L_ELBOW", -1],          k: ["L_ELBOW", +1],
   z: ["WAIST_YAW", +1],        x: ["WAIST_YAW", -1],
   c: ["WAIST_ROLL", +1],       v: ["WAIST_ROLL", -1],
+  o: ["HEAD_PITCH", -1],       l: ["HEAD_PITCH", +1],
+  n: ["HEAD_YAW", +1],         m: ["HEAD_YAW", -1],
 };
 
 // Standard gamepad layout: axes 0/1 left stick, 2/3 right stick; buttons 6/7 triggers, 4/5 bumpers
@@ -36,7 +38,7 @@ export default {
 
     window.addEventListener("keydown", (e) => {
       // Text boxes keep their keys; checkboxes, sliders and buttons don't (the enable box itself has focus)
-      const typing = e.target.matches("select, textarea, input:not([type=checkbox], [type=radio], [type=range], [type=button])");
+      const typing = e.target instanceof Element && e.target.matches("select, textarea, input:not([type=checkbox], [type=radio], [type=range], [type=button])");
       if (!enabled || typing || e.ctrlKey || e.metaKey || e.altKey) return;
       const key = e.key.toLowerCase();
       if (key in KEYS) { held.add(key); e.preventDefault(); }
@@ -61,6 +63,9 @@ export default {
         const [joint, dir] = KEYS[k];
         deltas[joint] = (deltas[joint] || 0) + dir * step;
       }
+
+      // Nudging joints needs joint control: without it the server would refuse every nudge
+      if (!api.status?.joint_control || api.status?.busy) for (const k of Object.keys(deltas)) delete deltas[k];
 
       let walk = null;
       const pad = [...(navigator.getGamepads?.() || [])].find(Boolean);
@@ -104,7 +109,15 @@ export default {
       return acc;
     }, {});
 
-    el.append(
+    const notice = infobox();
+    const refresh = (s) => {
+      const [why, fix] = jointsBlocked(api, s);
+      notice.set(why && (s.walking ? why + " The gamepad sticks still drive the walking." : why), fix);
+    };
+    api.on("status", refresh);
+    refresh(api.info.status);
+
+    el.append(notice,
       h("div.card", {},
         h("label.check", {}, toggle, h("b", {}, "Control with keyboard and gamepad")),
         h("div.row", {}, h("span.note", {}, "Speed"), h("div.grow", {}, speed), speedLabel),

@@ -125,7 +125,7 @@ def test_ws_telemetry_and_control(authed):
         msg = json.loads(ws.receive_text())
         while msg["type"] != "error":
             msg = json.loads(ws.receive_text())
-        assert "real robot" in msg["message"]
+        assert "walking mode" in msg["message"]
 
 
 def test_files_are_revalidated(authed):
@@ -243,3 +243,152 @@ def test_hot_motors_warn_and_block_new_motions(authed, monkeypatch):
     session.snapshot()
     assert any("left knee motor has cooled down" in e["msg"] for e in session.logs_since(seq))
     assert motor_heat(heated())["level"] == "ok"
+
+
+def wait_for(ws, check, timeout=5.0):
+    """Telemetry frames until check(frame) is true."""
+    end = time.time() + timeout
+    while time.time() < end:
+        t = next_telemetry(ws)
+        if check(t):
+            return t
+    raise AssertionError("timed out")
+
+
+def next_error(ws):
+    while True:
+        m = json.loads(ws.receive_text())
+        if m["type"] == "error":
+            return m["message"]
+
+
+def test_simulator_walking_mode(authed):
+    with authed.websocket_connect("/ws") as ws:
+        ws.receive_text()
+        ws.send_text(json.dumps({"type": "backend", "kind": "sim_walk"}))
+        t = wait_for(ws, lambda t: t["status"]["backend"] == "sim_walk")
+        assert t["status"]["walking"] and t["status"]["fsm"] == 4 and t["status"]["arm_control"] is False
+        assert not t["status"]["joint_control"]
+
+        # Arms belong to the controller until arm control is on
+        ws.send_text(json.dumps({"type": "run_gesture", "id": "py:wave"}))
+        assert "arm control" in next_error(ws)
+        names = {p["name"] for p in authed.get("/api/arm_actions").json()["presets"]}
+        assert "shake_hand" in names
+
+        ws.send_text(json.dumps({"type": "loco", "action": "start"}))
+        for _ in range(10):
+            ws.send_text(json.dumps({"type": "loco_move", "vx": 0.4, "vy": 0, "wz": 0}))
+            time.sleep(0.1)
+        t = wait_for(ws, lambda t: t["status"]["fsm"] == 811)
+        assert t["status"]["fsm_label"] == "Ready to walk"
+        pelvis_x = t["poses"][0]
+        assert pelvis_x > 0.1   # glided forward
+
+        ws.send_text(json.dumps({"type": "arm_control", "on": True}))
+        wait_for(ws, lambda t: t["status"]["arm_control"] and t["status"]["joint_control"])
+        ws.send_text(json.dumps({"type": "arm_action", "id": 27}))
+        assert "arm control off" in next_error(ws)
+        ws.send_text(json.dumps({"type": "run_gesture", "id": "py:march", "params": {"steps": 2}}))
+        t = wait_for(ws, lambda t: any("skipped" in l["msg"] for l in t["logs"]), timeout=15)
+
+        ws.send_text(json.dumps({"type": "arm_control", "on": False}))
+        wait_for(ws, lambda t: t["status"]["arm_control"] is False)
+        ws.send_text(json.dumps({"type": "backend", "kind": "sim"}))
+        wait_for(ws, lambda t: t["status"]["backend"] == "sim")
+
+
+def test_simulator_speaks_through_the_browser(authed):
+    with authed.websocket_connect("/ws") as ws:
+        ws.receive_text()
+        ws.send_text(json.dumps({"type": "say", "text": "  Hello   there "}))
+        t = wait_for(ws, lambda t: any(l.get("say") for l in t["logs"]))
+        assert [l["say"] for l in t["logs"] if l.get("say")] == ["Hello there"]
+        ws.send_text(json.dumps({"type": "led", "rgb": [0, 300, -5]}))
+        ws.send_text(json.dumps({"type": "volume", "percent": 40}))
+        t = wait_for(ws, lambda t: t["status"]["volume"] == 40)
+        assert t["status"]["led"] == [0, 255, 0]
+
+
+def test_sound_files(authed, tmp_path, monkeypatch):
+    import io
+    import wave
+    import server.main
+    import server.session
+    monkeypatch.setattr(server.session, "SOUNDS", tmp_path)
+    monkeypatch.setattr(server.main, "SOUNDS", tmp_path)
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as w:   # 44.1 kHz stereo: the server converts it for the robot
+        w.setnchannels(2); w.setsampwidth(2); w.setframerate(44100); w.writeframes(b"\0\0" * 2 * 4410)
+    assert authed.put("/api/sounds/beep.wav", content=buf.getvalue()).json()["sounds"] == [{"name": "beep.wav", "bytes": len(buf.getvalue())}]
+    assert authed.put("/api/sounds/bad.wav", content=b"not a wav").status_code == 400
+    assert not (tmp_path / "bad.wav").exists() and not list(tmp_path.glob("*.upload"))
+    assert authed.get("/api/sounds/beep.wav").content == buf.getvalue()
+    for bad in ("..%2Fpyproject.toml", ".hidden.wav", "x.mp3"):
+        assert authed.get(f"/api/sounds/{bad}").status_code in (400, 404)
+    with authed.websocket_connect("/ws") as ws:
+        ws.receive_text()
+        ws.send_text(json.dumps({"type": "play_sound", "name": "beep.wav"}))
+        wait_for(ws, lambda t: any(l.get("sound") == "beep.wav" for l in t["logs"]))
+        ws.send_text(json.dumps({"type": "stop"}))
+        wait_for(ws, lambda t: any(l.get("sound_stop") for l in t["logs"]))
+    assert authed.delete("/api/sounds/beep.wav").json()["sounds"] == []
+
+
+def test_wav_conversion_for_the_robot(tmp_path):
+    import wave
+    from r1.audio import RATE, load_wav
+    path = tmp_path / "a.wav"
+    with wave.open(str(path), "wb") as w:
+        w.setnchannels(2); w.setsampwidth(2); w.setframerate(48000)
+        w.writeframes((np.full((48000, 2), 1000, "<i2")).tobytes())   # 1 s, stereo
+    pcm = np.frombuffer(load_wav(path), "<i2")
+    assert len(pcm) == RATE and abs(int(pcm[100]) - 1000) <= 1
+
+
+def test_turning_arm_control_off_keeps_walking():
+    from r1.gestures import GestureRegistry
+    from server.main import GESTURES
+    from server.session import RobotSession
+    s = RobotSession(GestureRegistry(GESTURES))
+    try:
+        s.switch_backend("sim_walk")
+        s.loco_action("start")
+        s.set_arm_control(True)
+        s.robot.set_walk_velocity(0.3, 0, 0, 5.0)
+        s.set_arm_control(False)
+        assert s.robot._walk_cmd == (0.3, 0, 0) and s.robot.sim_time < s.robot._walk_until
+    finally:
+        s.close()
+
+
+def test_half_started_backend_is_closed(monkeypatch):
+    """The robot connected but the walking service failed: the connection must not be left open."""
+    import r1.loco
+    from r1.gestures import GestureRegistry
+    from server import session as sess
+    from server.main import GESTURES
+    closed = []
+
+    class FakeArmSdk:
+        def __init__(self, *a, **k): ...
+        def set_safety(self, **k): ...
+        def connect(self): ...
+        def disconnect(self): closed.append(True)
+
+    def no_loco(*a, **k):
+        raise RuntimeError("walking service missing")
+
+    monkeypatch.setattr(sess, "ArmSdkRobot", FakeArmSdk)
+    monkeypatch.setattr(r1.loco, "Loco", no_loco)
+    s = sess.RobotSession(GestureRegistry(GESTURES))
+    try:
+        s.switch_backend("real_walk", "lo")
+        assert closed == [True] and s.backend == "sim" and s.loco is None
+    finally:
+        s.close()
+
+
+def test_huge_sound_upload_refused_before_reading(authed):
+    r = authed.put("/api/sounds/big.wav", content=b"x", headers={"content-length": str(50 * 1024 * 1024)})
+    assert r.status_code == 413

@@ -19,11 +19,12 @@ export default {
     const list = h("div");
     const header = h("div.note");
 
-    /** Current pose = joint targets (what you commanded), falling back to measured. */
+    /** Current pose = joint targets (what you commanded), falling back to measured. While walking,
+     *  only the joints arm control moves: the legs' angles are the controller's, not part of the pose. */
     const currentPose = () => {
       const j = api.latest?.joints || {};
-      const sim = new Set(api.info.joints.filter((x) => x.in_sim || api.status?.backend !== "sim").map((x) => x.name));
-      return Object.fromEntries(Object.entries(j).filter(([n]) => sim.has(n)).map(([n, v]) => [n, v[3] ?? v[0]]));
+      const upper = api.status?.upper_body ? new Set(api.status.upper_body) : null;
+      return Object.fromEntries(Object.entries(j).filter(([n]) => !upper || upper.has(n)).map(([n, v]) => [n, v[3] ?? v[0]]));
     };
 
     /** Full pose reached at the end of frame i (frames may hold only the joints that moved). */

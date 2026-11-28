@@ -7,8 +7,8 @@ Limits and torque caps come from the official MuJoCo model (unitree_mujoco/unitr
 default PD gains come from the same SDK example.
 
 Slots 14, 20, 21, 27, 28 (waist pitch, wrist pitch/yaw) exist in the message but are not
-actuated on the R1. The head (29, 30) is driven by the SDK but is not in the MuJoCo model,
-so it only moves on the real robot and in the lightweight SimRobot.
+actuated on the R1. The head (29, 30) is not in Unitree's MuJoCo model: we added it to our copy,
+with the joint positions, limits and torques of unitree_ros/robots/r1_description/R1.urdf.
 """
 from __future__ import annotations
 
@@ -47,7 +47,7 @@ class JointId(IntEnum):
     R_SHOULDER_YAW   = 24
     R_ELBOW          = 25
     R_WRIST_ROLL     = 26
-    # Head (real robot only, not in the MuJoCo model)
+    # Head
     HEAD_PITCH = 29
     HEAD_YAW   = 30
 
@@ -98,9 +98,9 @@ JOINT_SPECS: dict[JointId, JointSpec] = {s.joint_id: s for s in [
     _spec(J.R_SHOULDER_YAW,   "right_shoulder_yaw_joint",   -1.9199, 1.9199, 25, 20, 100, 2),
     _spec(J.R_ELBOW,          "right_elbow_joint",          -0.9756, 2.1852, 25, 20, 100, 2),
     _spec(J.R_WRIST_ROLL,     "right_wrist_roll_joint",     -1.9199, 1.9199, 25, 20,  50, 2),
-    # Head range is not published in the model; kept conservative until checked on hardware.
-    _spec(J.HEAD_PITCH, None, -0.5, 0.5, 5, 5, 50, 2),
-    _spec(J.HEAD_YAW,   None, -1.0, 1.0, 5, 5, 10, 0.1),
+    # Head: limits from unitree_ros R1.urdf, gains from the SDK low-level example
+    _spec(J.HEAD_PITCH, "head_pitch_joint", -0.6283, 0.6283, 33,   20,  50, 2),
+    _spec(J.HEAD_YAW,   "head_yaw_joint",   -2.0071, 2.0071, 0.86, 11,  10, 0.1),
 ]}
 
 ALL_JOINTS: tuple[JointId, ...] = tuple(JointId)
@@ -118,3 +118,18 @@ def clamp_joint(joint_id: JointId, value: float) -> float:
 def default_pose() -> dict[JointId, float]:
     """Zero posture: legs straight, arms hanging, as in Unitree's low-level example."""
     return {j: 0.0 for j in JointId}
+
+
+# Upper-body joints the arm SDK (rt/arm_sdk) drives while Unitree's controller keeps the legs
+# balancing and walking, with that example's gains (softer than full joint control).
+# unitree_sdk2/include/unitree/dds_wrapper/robots/r1/r1_pub.h and
+# unitree_sdk2/example/r1/high_level/r1_arm_sdk_dds_example.cpp
+ARM_SDK_GAINS: dict[JointId, tuple[float, float]] = {
+    J.L_SHOULDER_PITCH: (50, 2), J.L_SHOULDER_ROLL: (50, 2), J.L_SHOULDER_YAW: (40, 2),
+    J.L_ELBOW: (40, 2), J.L_WRIST_ROLL: (30, 2),
+    J.R_SHOULDER_PITCH: (50, 2), J.R_SHOULDER_ROLL: (50, 2), J.R_SHOULDER_YAW: (40, 2),
+    J.R_ELBOW: (40, 2), J.R_WRIST_ROLL: (30, 2),
+    J.WAIST_YAW: (50, 3),
+    J.HEAD_PITCH: (15, 1), J.HEAD_YAW: (15, 1),
+}
+ARM_SDK_JOINTS: tuple[JointId, ...] = tuple(ARM_SDK_GAINS)

@@ -15,7 +15,8 @@ import time
 
 import click
 
-from r1 import JOINT_SPECS, SIM_JOINTS, JointId, MotionController, make_robot
+from r1 import JOINT_SPECS, JointId, MotionController, make_robot
+from r1.joints import ARM_SDK_JOINTS
 
 
 @click.group()
@@ -65,11 +66,11 @@ _gesture("raise-arms", "Both arms straight up.", lambda m: m.raise_arms())
 _gesture("t-pose", "Arms out to the sides.", lambda m: m.t_pose())
 _gesture("flex", "Double-biceps pose.", lambda m: m.flex())
 _gesture("clap", "Clap hands.", lambda m: m.clap())
-_gesture("look-around", "Turn the waist left and right.", lambda m: m.look_around())
+_gesture("look-around", "Turn the waist and head left and right.", lambda m: m.look_around())
 _gesture("lean", "Lean the torso side to side.", lambda m: m.lean())
 _gesture("march", "Lift the knees in turn (legs in the air in the pinned sim).", lambda m: m.march())
 _gesture("dance", "A short dance.", lambda m: m.dance())
-_gesture("nod", "Nod the head (real robot only: the sim model has no head joints).", lambda m: m.nod())
+_gesture("nod", "Nod the head yes.", lambda m: m.nod())
 _gesture("home", "Return every joint to the zero pose.", lambda m: m.home())
 
 
@@ -124,10 +125,10 @@ def state(ctx):
 @main.command()
 def joints():
     """List every joint: motor slot, limits, torque, default gains."""
-    click.echo(f"{'Slot':<5}{'Name':<18}{'Min °':>8}{'Max °':>8}{'Nm':>6}{'kp':>6}{'kd':>5}  In sim")
+    click.echo(f"{'Slot':<5}{'Name':<18}{'Min °':>8}{'Max °':>8}{'Nm':>6}{'kp':>6}{'kd':>5}  Arm control")
     for jid, spec in JOINT_SPECS.items():
         click.echo(f"{jid.value:<5}{jid.name:<18}{math.degrees(spec.lower):>8.1f}{math.degrees(spec.upper):>8.1f}"
-                   f"{spec.max_torque:>6.0f}{spec.kp:>6.0f}{spec.kd:>5.1f}  {'yes' if jid in SIM_JOINTS else 'no (real only)'}")
+                   f"{spec.max_torque:>6.4g}{spec.kp:>6.0f}{spec.kd:>5.1f}  {'yes' if jid in ARM_SDK_JOINTS else ''}")
 
 
 if __name__ == "__main__":

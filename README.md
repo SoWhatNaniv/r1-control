@@ -15,12 +15,14 @@ It prints two addresses and a PIN. Open `http://localhost:8000` on this PC, or t
 
 | Tab | What it's for |
 |---|---|
-| Robot | switch Simulator / Real robot (joint control) / Real robot (walking), sim options, log |
+| Robot | switch Simulator / Simulator: walking / Real robot (joint control) / Real robot (walking), sim options, log |
 | Gestures | one button per gesture, with its parameters; ⟳ Reload after editing files |
 | Editor | record a gesture: pose the robot, **+ Keyframe**, repeat, ▶ Play, Save |
 | Joints | a slider per motor |
-| Teleop | hold keys (or use a gamepad) to move arms and waist |
-| Walk | joystick + stand/stance/start/damp for the real robot (Unitree's walking controller) |
+| Teleop | hold keys (or use a gamepad) to move arms, waist and head |
+| Walk | get-ready steps, joystick or arrow keys, and **arm control** (gestures on the arms while it walks) |
+| Moves | the robot's own arm moves: Unitree's presets and moves recorded on the robot |
+| Voice | make the robot speak, play WAV sounds (files in `sounds/`), volume, LED colour |
 | Charts | under the 3D view: angles, velocities, torques, IMU over time |
 
 **STOP** (the red button in the 3D view, or `Esc`) cancels the motion and freezes every joint where it is.
@@ -46,6 +48,25 @@ def bow(robot, motion, angle_deg=20):
 
 Create `web/js/panels/<name>.js` exporting `{ id, title, slot, mount(el, ctx) }` and add it to
 `PANELS` in `web/js/app.js`. New server commands go in the `handlers` table in `server/main.py`.
+
+### Walking, arm control and the robot's own features
+
+Choose **Simulator: walking** in the Robot tab to practise everything that needs Unitree's
+walking controller before the robot arrives. A stand-in controller holds the robot up and slides
+it over the floor while its legs step; it follows the real controller's rules (walk only after
+*Start walking mode*, the robot's own moves only with arm control off, and so on). It is a
+rehearsal aid, not a physics simulation of walking. **Real robot: walking** works the same way.
+
+- **Arm control** (Walk tab): while the controller keeps the legs balancing and walking, your
+  gestures, sliders and teleop move the arms, waist turn and head (Unitree's "arm SDK"). Leg
+  parts of a gesture are skipped. Switching on or off blends over one second.
+- **Moves tab:** the robot's built-in arm moves and moves recorded with Unitree's teaching
+  feature. In the simulator, a few made-up stand-ins play instead.
+- **Voice tab:** on the real robot, speech and sounds come out of the robot. In the simulator,
+  your browser speaks and plays them instead.
+
+The head moves in the simulator too: Unitree's MuJoCo model has no head joints, so ours adds
+them from Unitree's newer R1 description (see `simulator/assets/r1/R1_C++.xml`).
 
 ## Desktop simulator
 
@@ -97,7 +118,11 @@ src/r1/loco.py        walking via Unitree's LocoClient (real robot only)
 gestures/             YOUR gestures: *.py plugins and keyframes/*.json
 server/               web server: session (owns the robot), scene (3D meshes/poses), main (API, PIN)
 web/                  browser app: js/panels/*.js one file per tab, three.js vendored
-simulator/            MuJoCo backend + official R1 model (assets/r1, BSD-3 from unitree_mujoco)
+src/r1/arm_actions.py the robot's own arm moves (real robot)
+src/r1/audio.py       speech, sounds, volume, LED (real robot)
+simulator/            MuJoCo backend + official R1 model (assets/r1, BSD-3 from unitree_mujoco, head added)
+simulator/pretend.py  stand-ins for the robot's walking and arm-move services
+sounds/               WAV files for the Voice tab
 app/                  CLI, terminal dashboard
 examples/             01 hello · 02 joint control · 03 gravity · 04 teleop · 05 real-robot walking
 ```
@@ -121,6 +146,10 @@ make fake-robot                    # terminal 1 (opens a window; or: python tool
 r1-web --fake-robot                # terminal 2 → Robot tab → Real robot: joint control → interface lo
 ```
 
+`python tools/fake_robot.py --walking` instead acts as if Unitree's walking controller were
+running and answers the walking, arm-move, voice and arm-SDK requests too (choose *Real robot:
+walking* in the app). It prints what the robot would say and which lights it would show.
+
 ### Delivery day
 
 1. **Network.** Ethernet from your PC to the robot. Give the PC a fixed address:
@@ -138,7 +167,7 @@ r1-web --fake-robot                # terminal 2 → Robot tab → Real robot: jo
 4. **Safety mode is on** for every new hardware connection: joints move at most 30°/s and with
    50% stiffness (Robot tab → Safety mode, or `r1 --mode real --no-safety ...`).
 5. **Check each joint** with small slider moves (±10°) before running gestures. Directions are
-   verified on the official simulation model only; head limits are guesses.
+   verified on the official simulation model only; head limits come from Unitree's R1 description.
 6. Then run your gestures, recorded keyframes and teleop, exactly as in the simulator.
 
 **Motor temperature.** A badge in the top bar turns amber when a motor reaches 65°C and red at
@@ -147,5 +176,5 @@ cautious guesses: ask Unitree for the R1's real ones and change `WARM_C` / `HOT_
 `server/session.py`. Rehearse it with `python tools/fake_robot.py --heat L_KNEE`.
 
 **Standing or walking on its own:** use *Real robot: walking* (Unitree's controller, Walk tab).
-Custom gestures don't run in that mode yet. The G1/H2 have an "arm SDK" for moving the arms
-while Unitree balances the robot; the R1 SDK examples don't include one. Worth asking Unitree.
+Turn on *arm control* there to play your gestures on the upper body while it walks. Try it with
+the robot standing on the gantry first, safety mode on.

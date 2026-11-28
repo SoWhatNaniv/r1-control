@@ -19,6 +19,38 @@ export function h(spec, attrs = {}, ...children) {
   return el;
 }
 
+/**
+ * A notice that says why something is unavailable and offers the fix as a button.
+ * box.set(message, [buttonLabel, onClick]) shows it; box.set("") hides it.
+ */
+export function infobox() {
+  const text = h("span");
+  const btn = h("button.btn.small.primary", { hidden: true });
+  const box = h("div.infobox", { hidden: true, role: "status" }, text, btn);
+  box.set = (msg, [label, onclick] = []) => {
+    box.hidden = !msg;
+    text.textContent = msg || "";
+    btn.hidden = !label;
+    btn.textContent = label || "";
+    btn.onclick = onclick || null;
+  };
+  return box;
+}
+
+/** The fix-it actions those notices offer. */
+export const fixes = (api) => ({
+  armControl: ["Turn arm control on", () => api.send({ type: "arm_control", on: true })],
+  walkSim: ["Switch to Simulator: walking", () => api.send({ type: "backend", kind: "sim_walk" })],
+  armControlOff: ["Turn arm control off", () => api.send({ type: "arm_control", on: false })],
+});
+
+/** Why moving joints is unavailable right now, with the fix ("" = available). */
+export function jointsBlocked(api, s = api.status || api.info.status) {
+  if (s.joint_control) return s.busy ? [`“${s.busy}” is running. Press STOP to take over.`] : [""];
+  return ["The walking controller has the arms right now. Turn arm control on to move the arms, waist turn and head while it walks.",
+    fixes(api).armControl];
+}
+
 export function toast(msg, kind = "info", ms = 3500) {
   const el = h("div.toast" + (kind === "error" ? ".error" : ""), {}, msg);
   document.getElementById("toasts").append(el);

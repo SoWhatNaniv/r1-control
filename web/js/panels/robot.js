@@ -14,10 +14,18 @@ export default {
       h("b", {}, "Joint control switches OFF the robot's own balance controller. "),
       "It will not stay standing by itself. Hang it on its gantry or support it first, and keep the area clear.",
       h("label.check", { style: { marginTop: "8px" } }, confirm, "The robot is supported and the area is clear"));
-    const walkNote = h("div.note", {}, "Unitree's controller keeps it balanced. You send walking commands from the Walk tab; joint sliders and gestures are disabled.");
+    const simWalkNote = h("div.note", {}, "A stand-in for Unitree's walking controller: the robot is held up and glides over ",
+      "the floor while its legs step. It follows the real controller's rules, but it is not a physics simulation of walking.");
 
-    const radios = kinds.map(([k, label]) => h("label.check", {},
-      h("input", { type: "radio", name: "backend", value: k, checked: k === chosen, onchange: () => { chosen = k; refresh(); } }), label));
+    const HELP = {
+      sim: "Practise gestures on the 3D robot. Nothing real moves.",
+      sim_walk: "Practise walking, arm control, the robot's own moves and its voice.",
+      real: "This app drives every motor. The robot can't balance: hang it on its gantry.",
+      real_walk: "Unitree keeps it balanced and walking. Drive it, and take over the arms if you like.",
+    };
+    const choices = kinds.map(([k, label]) => h("label.choice", { "data-kind": k },
+      h("input", { type: "radio", name: "backend", value: k, checked: k === chosen, onchange: () => { chosen = k; refresh(); } }),
+      h("b", {}, label), h("small", {}, HELP[k] || "")));
 
     const connectBtn = h("button.btn.primary", { onclick: () => {
       api.send({ type: "backend", kind: chosen, interface: iface.value.trim(), confirmed: confirm.checked });
@@ -29,9 +37,9 @@ export default {
 
     const pinned = h("input", { type: "checkbox", checked: api.info.status.fixed_base,
       onchange: (e) => api.send({ type: "fixed_base", value: e.target.checked }) });
-    const simCard = h("div.card", {}, h("h3", {}, "Simulator options"),
-      h("label.check", {}, pinned, "Pin the pelvis (robot can't fall)"),
-      h("div.note", {}, "Unpinned, it stands on the floor under gravity and falls within ~2 s: a biped needs a balance controller."),
+    const pinnedRow = h("div", {}, h("label.check", {}, pinned, "Pin the pelvis (robot can't fall)"),
+      h("div.note", {}, "Unpinned, it stands on the floor under gravity and falls within ~2 s: a biped needs a balance controller."));
+    const simCard = h("div.card", {}, h("h3", {}, "Simulator options"), pinnedRow,
       h("div.row", {}, h("button.btn", { onclick: () => api.send({ type: "reset_sim" }) }, "Reset simulation")));
 
     // ---- Safety mode ----
@@ -43,7 +51,7 @@ export default {
     const confirmOff = h("button.btn.danger", { hidden: true, onclick: () => {
       api.send({ type: "safety", enabled: false }); confirmOff.hidden = true; } }, "Yes, turn safety off on the real robot");
     safeOn.onchange = () => {
-      if (!safeOn.checked && api.status?.backend === "real") { safeOn.checked = true; confirmOff.hidden = false; return; }
+      if (!safeOn.checked && !api.status?.simulated) { safeOn.checked = true; confirmOff.hidden = false; return; }
       api.send({ type: "safety", enabled: safeOn.checked });
     };
     speed.oninput = () => (speedVal.textContent = `${speed.value}°/s`);
@@ -70,25 +78,27 @@ export default {
     const refresh = () => {
       const s = api.status || api.info.status;
       realWarn.hidden = chosen !== "real";
-      walkNote.hidden = chosen !== "real_walk";
-      ifaceRow.hidden = chosen === "sim";
+      simWalkNote.hidden = chosen !== "sim_walk";
+      for (const c of choices) c.classList.toggle("current", c.dataset.kind === s.backend);
+      ifaceRow.hidden = chosen.startsWith("sim");
       connectBtn.disabled = chosen === "real" && !confirm.checked;
-      connectBtn.textContent = chosen === s.backend ? "Restart" : "Switch";
-      simCard.hidden = s.backend !== "sim";
+      connectBtn.textContent = chosen === s.backend ? "Reconnect" : `Switch to ${api.info.backends[chosen]}`;
+      simCard.hidden = !s.simulated;
+      pinnedRow.hidden = s.backend !== "sim";
       pinned.checked = s.fixed_base;
       const sf = s.safety || {};
-      safetyCard.hidden = !s.joint_control;
+      safetyCard.hidden = !s.joint_control && !s.walking;
       safeOn.checked = !!sf.enabled;
       if (sf.enabled) confirmOff.hidden = true;
       if (document.activeElement !== speed) { speed.value = sf.max_speed_deg ?? 30; speed.oninput(); }
       if (document.activeElement !== stiff) { stiff.value = Math.round((sf.gain_scale ?? 0.5) * 100); stiff.oninput(); }
-      if (s.fake_robot && chosen !== "sim" && iface.value === "eth0") iface.value = "lo";
+      if (s.fake_robot && !chosen.startsWith("sim") && iface.value === "eth0") iface.value = "lo";
     };
     confirm.onchange = refresh;
     api.on("status", refresh);
 
     el.append(
-      h("div.card", {}, h("h3", {}, "Connect to"), ...radios, ifaceRow, realWarn, walkNote, h("div.row", {}, connectBtn)),
+      h("div.card", {}, h("h3", {}, "Connect to"), ...choices, ifaceRow, realWarn, simWalkNote, h("div.row", {}, connectBtn)),
       safetyCard,
       simCard,
       h("div.card", {}, h("h3", {}, "Shortcuts"),

@@ -10,7 +10,7 @@ screenshots) rather than only describing them.
 
 - `bash setup.sh` rebuilds `.venv` (Python **3.12**, not 3.13+: cyclonedds 0.10.2 breaks there)
   and the git-ignored `third_party/cyclonedds` + `third_party/unitree_sdk2_python`.
-- `make test` runs 105 tests (about 35 s) and must stay green.
+- `make test` runs 129 tests (about 45 s) and must stay green.
 - Entry points: `r1` (app/cli.py), `r1-web` (server/main.py), `r1-dashboard`.
 - When killing test servers, don't put the pkill pattern in a command whose own text matches it
   (that kills the shell itself, exit 144). Use `pgrep -f "r1-we[b]"`.
@@ -21,8 +21,16 @@ screenshots) rather than only describing them.
   `unitree_sdk2_python/example/r1/low_level/r1_low_level_example.py`: legs 0–11, waist roll 12 /
   yaw 13, left arm 15–19, right arm 22–26, head 29–30. Slots 14, 20, 21, 27, 28 are unused.
   An early version guessed the layout from spec sheets and got it wrong. Never guess joints.
-- The official MuJoCo model (`simulator/assets/r1`, from unitree_mujoco, BSD-3) has **no head
-  joints**. Its actuator index equals the motor slot.
+- The official MuJoCo model (`simulator/assets/r1`, from unitree_mujoco, BSD-3) has no head
+  joints. **Our copy adds them** (head_pitch/head_yaw bodies, joints, actuators 29/30) and moves the
+  head's mass out of the torso, all from `unitree_ros/robots/r1_description/R1.urdf` (2026-10-23).
+  If you re-download the model, redo that edit. Actuator index equals the motor slot.
+- Arm SDK (R1): publish HG `LowCmd_` on `rt/arm_sdk`; the blend weight is `mode_pr` 0–100 (the G1
+  puts it in motor 29's q instead). 13 joints: both arms, waist yaw, head (`ARM_SDK_JOINTS`). From
+  `unitree_sdk2` (C++) `example/r1/high_level/r1_arm_sdk_dds_example.cpp`; not in the Python SDK.
+- Arm actions (service "arm", 7106/7107/7108/7113), voice (service "voice", same API as the G1),
+  loco extras (GetFsmMode 7002, SetSpeedMode 7107) also exist only in the C++ SDK. Our Python
+  clients in `src/r1/arm_actions.py`, `audio.py`, `loco.py` follow the C++ request formats.
 - Elbow 0 means the forearm is bent 90°; +1.57 means straight. Shoulder pitch negative = arm forward/up.
 - With `fixed_base=False` the robot falls within 1–2 s: joint PD control alone can't balance it.
 - GNOME/Wayland: the MuJoCo viewer needs `PYGLFW_LIBRARY_VARIANT=x11` (set in
@@ -46,6 +54,14 @@ screenshots) rather than only describing them.
   exceptions (`status.robot_error`).
 - Safety mode (`SafetyLimits` in `robot.py`: 30°/s, 50% kp) is ON by default for real hardware.
 - Regression tests for all of this are in `tests/test_server.py` and `tests/test_safety.py`.
+- Walking backends (`sim_walk`, `real_walk`) share one code path; `simulator/pretend.py` mirrors the
+  real services' rules and error texts. Change both together, and `tools/fake_robot.py --walking`
+  serves the same stand-ins over DDS so the real clients can be tested end to end.
+- `Robot.controllable_joints()`: home/hold/STOP only touch those (arm-SDK joints while walking), or
+  every gesture ending in home would "skip the legs" and pretend moves would freeze the stand-in's legs.
+- Loco `shake_hand` starts with task 2 (offer), then 3, like Unitree's clients.
+- Log entries can carry browser instructions (`say`, `sound`, `sound_stop`); the browser ignores
+  them on replayed history (`replay: true` on the hello message), or reconnecting would re-speak.
 
 ## Web UI conventions ("lab test bench" look)
 
@@ -57,19 +73,25 @@ screenshots) rather than only describing them.
 - E-stop mushroom: in the 3D cell corner on desktop, fixed at thumb reach on phones. It must never
   cover controls, and a test asserts it is in the HTML.
 - New panels reuse `.card` / `.btn` / `.warnbox`. Sections are separated by hairlines, headings are sentence case.
+- "Why is this unavailable" notices use `infobox()` from `ui.js` (indigo, with a fix-it button from
+  `fixes(api)`), not `.warnbox`, which stays for real hardware hazards.
 - Performance: 3D renders on demand, three.js lazy-loads after login, DPR capped at 1.5, charts
   redraw only when dirty.
 - Browser checks: Playwright plugin with Chrome; save screenshots under `.playwright-mcp/` (git-ignored).
 
-## Status (2026-10-23)
+## Status (2026-11-28)
 
 - No hardware yet. All real-robot paths have only been tested against `tools/fake_robot.py`
-  (`r1-web --fake-robot`, interface `lo`).
-- Unverified on hardware: head limits, joint sign conventions, motor heat limits
-  (`WARM_C` 65 / `HOT_C` 80 in `server/session.py` are guesses).
-- Questions for Unitree: does the R1 have an arm SDK like the G1/H2 (custom arm moves while
-  Unitree balances)? What mode name re-enables the walking controller after joint control's
-  `ReleaseMode`? What are the real motor temperature limits?
+  (`r1-web --fake-robot`, interface `lo`; `--walking` for the walking services).
+- Unverified on hardware: joint sign conventions, motor heat limits (`WARM_C` 65 / `HOT_C` 80 in
+  `server/session.py` are guesses), the arm SDK, the robot's preset move list (only id 27 =
+  handshake and 99 = release are documented), speed mode values, the GetVolume reply format.
+- Unitree now sells R1 variants (standard, A5, A7 with wrist pitch/yaw, Air, wheeled R1-D). The
+  code targets the standard R1; confirm which one is coming.
+- Questions for Unitree: what mode name re-enables the walking controller after joint control's
+  `ReleaseMode`? What are the real motor temperature limits? What do speed modes 0–3 mean?
+- No walking physics in the simulator: `unitree_rl_mjlab` has an R1 training setup but no trained
+  policy, and training needs an NVIDIA GPU (this PC has none).
 - End goal: an app to take to events and make the robot perform. Next steps offered but not
   started: an "event screen" (big buttons, show sequences, locked settings), and running the app
   on the robot's onboard PC with a travel router so no cable is needed.

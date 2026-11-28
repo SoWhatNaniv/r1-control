@@ -89,7 +89,7 @@ class MotionController:
             self.robot.move_to_pose({J.WAIST_ROLL: target}, duration=0.9)
 
     def nod(self, reps: int = 2) -> None:
-        """Head joints exist on the real robot only (not in the MuJoCo model)."""
+        """Nod the head yes."""
         for _ in range(reps):
             self.robot.move_to_pose({J.HEAD_PITCH: 0.3}, duration=0.3)
             self.robot.move_to_pose({J.HEAD_PITCH: -0.1}, duration=0.3)
@@ -126,7 +126,7 @@ class MotionController:
                          ("wave left", lambda: self.wave("left")),
                          ("raise arms", self.raise_arms), ("t-pose", self.t_pose),
                          ("flex", self.flex), ("clap", self.clap),
-                         ("look around", self.look_around), ("lean", self.lean),
+                         ("look around", self.look_around), ("nod", self.nod), ("lean", self.lean),
                          ("march", self.march), ("dance", self.dance)]:
             print(f"  ▶ {name}")
             fn()

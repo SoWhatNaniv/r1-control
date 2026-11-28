@@ -25,18 +25,19 @@ from pathlib import Path
 
 from fastapi import Depends, FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.gzip import GZipMiddleware
-from fastapi.responses import HTMLResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from r1.gestures import GestureRegistry
 from server.scene import Scene
-from server.session import BACKENDS, RobotSession, SessionError, joint_groups
+from server.session import BACKENDS, SOUNDS, RobotSession, SessionError, joint_groups, sound_file
 
 ROOT = Path(__file__).resolve().parent.parent
 WEB = ROOT / "web"
 GESTURES = ROOT / "gestures"
 COOKIE = "r1_auth"
 TELEMETRY_HZ = 30
+MAX_SOUND_BYTES = 20 * 1024 * 1024
 
 
 class Auth:
@@ -74,6 +75,7 @@ def web_version() -> str:
 
 def create_app(pin: str, desktop_viewer: bool = False, fake_robot: bool = False) -> FastAPI:
     auth = Auth(pin)
+    boot = secrets.token_hex(4)   # log numbers restart with the server; the page uses this to notice
     registry = GestureRegistry(GESTURES)
     scene = Scene()
     clients: set[WebSocket] = set()
@@ -222,6 +224,74 @@ def create_app(pin: str, desktop_viewer: bool = False, fake_robot: bool = False)
         session().log(f"Deleted gesture {gid}")
         return gestures_payload()
 
+    # ---- The robot's own moves ----
+
+    @app.get("/api/arm_actions", dependencies=[Depends(require_auth)])
+    def arm_actions():   # plain def: FastAPI runs it in a worker thread, so a slow robot can't block
+        try:
+            return session().arm_action_list()
+        except SessionError as e:
+            raise HTTPException(400, str(e))
+
+    # ---- Sounds (WAV files in sounds/) ----
+
+    def sounds_payload():
+        SOUNDS.mkdir(exist_ok=True)
+        files = sorted(SOUNDS.glob("*.wav"), key=lambda f: f.name.lower())
+        return {"sounds": [{"name": f.name, "bytes": f.stat().st_size} for f in files]}
+
+    def checked_sound(name: str) -> Path:
+        try:
+            return sound_file(name)
+        except SessionError as e:
+            raise HTTPException(400, str(e))
+
+    @app.get("/api/sounds", dependencies=[Depends(require_auth)])
+    def list_sounds():
+        return sounds_payload()
+
+    @app.get("/api/sounds/{name}", dependencies=[Depends(require_auth)])
+    def get_sound(name: str):
+        path = checked_sound(name)
+        if not path.is_file():
+            raise HTTPException(404, f"No sound called {name}")
+        return FileResponse(path, media_type="audio/wav")
+
+    @app.put("/api/sounds/{name}", dependencies=[Depends(require_auth)])
+    async def upload_sound(name: str, request: Request):
+        path = checked_sound(name)
+        too_big = HTTPException(413, "That file is too big (20 MB at most)")
+        if int(request.headers.get("content-length") or 0) > MAX_SOUND_BYTES:
+            raise too_big   # before reading it into memory
+        body = bytearray()
+        async for chunk in request.stream():
+            body += chunk
+            if len(body) > MAX_SOUND_BYTES:
+                raise too_big
+        def save():
+            from r1.audio import load_wav
+            SOUNDS.mkdir(exist_ok=True)
+            tmp = path.with_suffix(".upload")
+            tmp.write_bytes(body)
+            try:
+                load_wav(tmp)   # refuse anything the robot couldn't play
+            except Exception as e:
+                tmp.unlink()
+                raise HTTPException(400, f"{name} isn't a WAV file the robot can play ({e})")
+            tmp.replace(path)
+        await asyncio.to_thread(save)
+        session().log(f"Added sound {name}")
+        return sounds_payload()
+
+    @app.delete("/api/sounds/{name}", dependencies=[Depends(require_auth)])
+    def delete_sound(name: str):
+        path = checked_sound(name)
+        if not path.is_file():
+            raise HTTPException(404, f"No sound called {name}")
+        path.unlink()
+        session().log(f"Deleted sound {name}")
+        return sounds_payload()
+
     # ---- Live control ----
 
     # Every command runs in a worker thread: one that waits on the robot (or on a backend switch)
@@ -240,6 +310,14 @@ def create_app(pin: str, desktop_viewer: bool = False, fake_robot: bool = False)
             "loco":          lambda m: s.loco_action(m["action"]),
             "loco_move":     lambda m: s.loco_move(m["vx"], m["vy"], m["wz"]),
             "safety":        lambda m: s.set_safety(m.get("enabled"), m.get("max_speed_deg"), m.get("gain_scale")),
+            "loco_speed":    lambda m: s.set_speed_mode(m["mode"]),
+            "arm_control":   lambda m: s.set_arm_control(bool(m["on"])),
+            "arm_action":    lambda m: s.run_arm_action(m.get("id"), m.get("name")),
+            "say":           lambda m: s.say(m["text"]),
+            "volume":        lambda m: s.set_volume(m["percent"]),
+            "led":           lambda m: s.set_led(*m["rgb"]),
+            "play_sound":    lambda m: s.play_sound(m["name"]),
+            "stop_sound":    lambda m: s.stop_sound(),
         }
 
     @app.websocket("/ws")
@@ -250,7 +328,7 @@ def create_app(pin: str, desktop_viewer: bool = False, fake_robot: bool = False)
         await ws.accept()
         clients.add(ws)
         s = session()
-        await ws.send_text(json.dumps({"type": "hello", "status": s.status(), "logs": s.logs_since(0)[-30:]}))
+        await ws.send_text(json.dumps({"type": "hello", "boot": boot, "status": s.status(), "logs": s.logs_since(0)[-30:]}))
         async def run(msg: dict) -> None:
             entry = handlers(session()).get(msg.get("type"))
             try:
